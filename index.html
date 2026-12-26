@@ -166,6 +166,10 @@
             touch-action: manipulation;
             -webkit-tap-highlight-color: transparent;
         }
+        /* iOS zooms inputs under 16px — keep them at least 16px */
+        input, textarea, select {
+            font-size: max(16px, 1em);
+        }
         /* Vertical scroll containers — contain overscroll so pull-to-refresh never fires */
         #main-view, #hub-body, .overflow-y-auto {
             overscroll-behavior: contain;
@@ -188,17 +192,37 @@
         #toast {
             top: max(5rem, calc(env(safe-area-inset-top, 0px) + 3.5rem));
         }
-        /* App shell fills the visual viewport on mobile; stays phone-width on desktop */
+        /* App shell: phone-width frame on desktop, full width on real phones.
+           Use min-height (not fixed height) so iOS keyboard / dynamic toolbar
+           can expand the page without clipping inputs. */
         .app-shell {
             min-height: 100%;
             min-height: 100dvh;
-            max-height: 100dvh;
-            height: 100dvh;
+            min-height: 100svh; /* small viewport = stable while URL bar shows */
+            width: 100%;
+            max-width: 28rem; /* ~max-w-md */
         }
-        /* Prevent any accidental horizontal page scroll */
-        html, body, .app-shell {
+        @media (max-width: 28rem) {
+            .app-shell {
+                max-width: 100%;
+                border-left-width: 0 !important;
+                border-right-width: 0 !important;
+                box-shadow: none !important;
+            }
+        }
+        /* Prevent horizontal page scroll without locking vertical growth */
+        html, body {
             overflow-x: hidden;
-            max-width: 100vw;
+            max-width: 100%;
+        }
+        body {
+            /* Allow the document to grow when the soft keyboard opens */
+            min-height: 100%;
+            min-height: 100dvh;
+        }
+        /* When keyboard is open, iOS shrinks visualViewport — keep focused fields in view */
+        .app-shell:focus-within {
+            min-height: 100%;
         }
 
         /* Light Theme only: darken text colours by ~33% for readability & contrast */
@@ -229,9 +253,9 @@
         }
     </style>
 </head>
-<body class="bg-[#F2F4F7] dark:bg-[#07090E] text-slate-900 dark:text-slate-100 antialiased selection:bg-slate-200 dark:selection:bg-slate-800">
+<body class="bg-[#F2F4F7] dark:bg-[#07090E] text-slate-900 dark:text-slate-100 antialiased selection:bg-slate-200 dark:selection:bg-slate-800 min-h-full">
     <!-- App Shell -->
-    <div class="app-shell mx-auto w-full max-w-md bg-[#F9FAFB] dark:bg-[#0B0E14] fly-ambient-light border-x border-slate-200/70 dark:border-white/[0.06] flex flex-col relative shadow-[0_0_80px_rgba(15,23,42,0.06)] dark:shadow-[0_0_80px_rgba(0,0,0,0.6)] overflow-hidden">
+    <div class="app-shell mx-auto w-full max-w-md bg-[#F9FAFB] dark:bg-[#0B0E14] fly-ambient-light border-x border-slate-200/70 dark:border-white/[0.06] flex flex-col relative shadow-[0_0_80px_rgba(15,23,42,0.06)] dark:shadow-[0_0_80px_rgba(0,0,0,0.6)]">
 
         <!-- Header: non-clickable lowercase 'fly' (no airplane logo) + single Settings gear button -->
         <header class="sticky top-0 z-30 px-7 pb-4 flex items-center justify-between bg-[#F9FAFB]/80 dark:bg-[#0B0E14]/80 backdrop-blur-xl border-b border-slate-200/50 dark:border-white/[0.05]" style="padding-top: max(1.5rem, env(safe-area-inset-top, 0px));">
@@ -251,7 +275,7 @@
         <main id="main-view" class="flex-1 flex flex-col min-h-0 px-7 py-7 overflow-y-auto no-scrollbar overscroll-contain"></main>
 
         <!-- fly hub Modal/Drawer -->
-        <div id="hub-overlay" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-slate-950/35 dark:bg-black/70 backdrop-blur-md">
+        <div id="hub-overlay" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-slate-950/35 dark:bg-black/70 backdrop-blur-md" style="padding-bottom: env(safe-area-inset-bottom, 0px);">
             <div id="hub-sheet" class="w-full max-w-md h-[min(86dvh,86vh)] sm:h-[min(80dvh,80vh)] max-h-[100dvh] bg-[#F9FAFB]/95 dark:bg-[#0E121A]/95 backdrop-blur-2xl rounded-t-[2rem] sm:rounded-[2rem] border border-white/60 dark:border-white/[0.08] shadow-2xl flex flex-col overflow-hidden transform translate-y-5 opacity-0 transition-all duration-300" style="padding-bottom: env(safe-area-inset-bottom, 0px);">
                 <div class="px-6 pt-6 pb-4 flex items-center justify-between border-b border-slate-200/60 dark:border-white/[0.06]">
                     <h2 class="font-display font-bold text-base lowercase tracking-[0.1em]">fly hub</h2>
@@ -1193,18 +1217,26 @@
                 }
             }, { passive: false });
 
-            /* Prevent double-tap zoom on interactive elements (iOS) */
-            let lastTouchEnd = 0;
-            document.addEventListener('touchend', e => {
-                const now = Date.now();
-                if (now - lastTouchEnd <= 300) {
-                    const t = e.target;
-                    if (t.closest('button, a, [onclick], input, textarea, select, [role="button"]')) {
-                        e.preventDefault();
+            /* Keep focused inputs visible when the soft keyboard opens (iOS/Android) */
+            if (window.visualViewport) {
+                const vv = window.visualViewport;
+                const onVV = () => {
+                    document.documentElement.style.setProperty('--vvh', vv.height + 'px');
+                    const active = document.activeElement;
+                    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+                        setTimeout(() => {
+                            try { active.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+                        }, 50);
                     }
-                }
-                lastTouchEnd = now;
-            }, { passive: false });
+                };
+                vv.addEventListener('resize', onVV);
+                vv.addEventListener('scroll', onVV);
+            }
+
+            /* Orientation / resize: force a reflow so dvh/svh settle after rotation */
+            window.addEventListener('orientationchange', () => {
+                setTimeout(() => window.scrollTo(0, 0), 100);
+            });
         });
     </script>
 </body>
