@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fly-v3-mobile';
+const CACHE_NAME = 'fly-v4-scroll';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-512.png'];
 
 self.addEventListener('install', event => {

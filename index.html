@@ -141,66 +141,55 @@
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
-        /* —— Mobile-first layout & touch foundation —— */
+        /* —— Mobile-first layout foundation (single vertical scroll model) —— */
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
         html {
-            font-size: 120%;
+            /* Keep base closer to 16px so rem-based Tailwind padding fits narrow phones */
+            font-size: 100%;
             height: 100%;
+            width: 100%;
+            max-width: 100%;
+            overflow: hidden; /* page itself never scrolls or bounces */
+            overscroll-behavior: none;
             -webkit-text-size-adjust: 100%;
             text-size-adjust: 100%;
-            overscroll-behavior: none;
-            overscroll-behavior-y: none;
         }
         body {
             height: 100%;
-            min-height: 100%;
-            min-height: 100dvh;
+            width: 100%;
+            max-width: 100%;
+            margin: 0;
+            overflow: hidden; /* only inner panes scroll */
             overscroll-behavior: none;
-            overscroll-behavior-y: none;
-            touch-action: manipulation;
             -webkit-tap-highlight-color: transparent;
             -webkit-overflow-scrolling: touch;
-            margin: 0;
+            /* Allow vertical pan on the document level so nested scroll works */
+            touch-action: pan-y;
         }
-        /* Instant reliable taps; kill 300ms delay */
         button, a, [onclick], input, textarea, select, [role="button"] {
             touch-action: manipulation;
             -webkit-tap-highlight-color: transparent;
         }
-        /* iOS zooms inputs under 16px — keep them at least 16px */
         input, textarea, select {
-            font-size: max(16px, 1em);
+            font-size: max(16px, 1em); /* prevent iOS focus zoom */
+            max-width: 100%;
         }
-        /* Vertical scroll containers — contain overscroll so pull-to-refresh never fires */
-        #main-view, #hub-body, .overflow-y-auto {
-            overscroll-behavior: contain;
-            overscroll-behavior-y: contain;
-            -webkit-overflow-scrolling: touch;
-            touch-action: pan-y;
-        }
-        /* Horizontal tab strip on narrow phones (iPhone SE etc.) */
-        .hub-tab {
-            touch-action: pan-x manipulation;
-            min-height: 44px; /* Apple HIG touch target */
-        }
-        /* Safe areas: notch / Dynamic Island / home indicator */
-        header {
-            padding-top: max(1.5rem, env(safe-area-inset-top, 0px));
-        }
-        #hub-sheet {
-            padding-bottom: env(safe-area-inset-bottom, 0px);
-        }
-        #toast {
-            top: max(5rem, calc(env(safe-area-inset-top, 0px) + 3.5rem));
-        }
-        /* App shell: phone-width frame on desktop, full width on real phones.
-           Use min-height (not fixed height) so iOS keyboard / dynamic toolbar
-           can expand the page without clipping inputs. */
+
+        /* Phone-width shell on desktop; full bleed on real phones */
         .app-shell {
-            min-height: 100%;
-            min-height: 100dvh;
-            min-height: 100svh; /* small viewport = stable while URL bar shows */
+            height: 100%;
+            height: 100dvh;
+            height: 100svh;
             width: 100%;
-            max-width: 28rem; /* ~max-w-md */
+            max-width: 28rem;
+            margin-left: auto;
+            margin-right: auto;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden; /* clip; children scroll */
+            position: relative;
         }
         @media (max-width: 28rem) {
             .app-shell {
@@ -210,19 +199,110 @@
                 box-shadow: none !important;
             }
         }
-        /* Prevent horizontal page scroll without locking vertical growth */
-        html, body {
+
+        /* Header never causes horizontal overflow */
+        header {
+            flex-shrink: 0;
+            width: 100%;
+            max-width: 100%;
+            padding-top: max(1.25rem, env(safe-area-inset-top, 0px));
+            padding-left: max(1rem, env(safe-area-inset-left, 0px));
+            padding-right: max(1rem, env(safe-area-inset-right, 0px));
+            box-sizing: border-box;
+        }
+        header .brand-title {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* THE vertical scroller for main content — both directions */
+        #main-view {
+            flex: 1 1 auto;
+            min-height: 0; /* critical for flex child scrolling */
+            width: 100%;
+            max-width: 100%;
             overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior-y: contain;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+            padding-left: max(1rem, env(safe-area-inset-left, 0px));
+            padding-right: max(1rem, env(safe-area-inset-right, 0px));
+            padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
+            box-sizing: border-box;
+        }
+
+        /* Ensure every screen's content stays inside the viewport width */
+        #main-view > *,
+        #hub-body > *,
+        #dialog-box,
+        #dialog-box * {
             max-width: 100%;
         }
-        body {
-            /* Allow the document to grow when the soft keyboard opens */
-            min-height: 100%;
-            min-height: 100dvh;
+        #main-view button,
+        #hub-body button {
+            max-width: 100%;
         }
-        /* When keyboard is open, iOS shrinks visualViewport — keep focused fields in view */
-        .app-shell:focus-within {
-            min-height: 100%;
+
+        /* Hub sheet */
+        #hub-overlay {
+            overscroll-behavior: none;
+        }
+        #hub-sheet {
+            width: 100%;
+            max-width: 28rem;
+            max-height: min(90dvh, 90vh);
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+            overflow: hidden;
+        }
+        #hub-body {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior-y: contain;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+        }
+
+        /* Hub tabs: fit within width, no forced horizontal page scroll */
+        .hub-tabs-row {
+            display: flex;
+            width: 100%;
+            max-width: 100%;
+            gap: 0.25rem;
+            overflow-x: auto;
+            overflow-y: hidden;
+            overscroll-behavior-x: contain;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
+        }
+        .hub-tab {
+            flex: 1 1 0;
+            min-width: 0;
+            min-height: 44px;
+            touch-action: manipulation;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* Global: nothing wider than viewport */
+        img, canvas, video, svg, table {
+            max-width: 100%;
+            height: auto;
+        }
+        #toast {
+            top: max(5rem, calc(env(safe-area-inset-top, 0px) + 3.5rem));
+            left: 50%;
+            max-width: calc(100vw - 2rem);
+        }
+
+        /* Slightly larger type without blowing out rem-based spacing */
+        .app-shell {
+            font-size: 1.05rem;
         }
 
         /* Light Theme only: darken text colours by ~33% for readability & contrast */
@@ -255,28 +335,28 @@
 </head>
 <body class="bg-[#F2F4F7] dark:bg-[#07090E] text-slate-900 dark:text-slate-100 antialiased selection:bg-slate-200 dark:selection:bg-slate-800 min-h-full">
     <!-- App Shell -->
-    <div class="app-shell mx-auto w-full max-w-md bg-[#F9FAFB] dark:bg-[#0B0E14] fly-ambient-light border-x border-slate-200/70 dark:border-white/[0.06] flex flex-col relative shadow-[0_0_80px_rgba(15,23,42,0.06)] dark:shadow-[0_0_80px_rgba(0,0,0,0.6)]">
+    <div class="app-shell bg-[#F9FAFB] dark:bg-[#0B0E14] fly-ambient-light border-x border-slate-200/70 dark:border-white/[0.06] shadow-[0_0_80px_rgba(15,23,42,0.06)] dark:shadow-[0_0_80px_rgba(0,0,0,0.6)]">
 
         <!-- Header: non-clickable lowercase 'fly' (no airplane logo) + single Settings gear button -->
-        <header class="sticky top-0 z-30 px-7 pb-4 flex items-center justify-between bg-[#F9FAFB]/80 dark:bg-[#0B0E14]/80 backdrop-blur-xl border-b border-slate-200/50 dark:border-white/[0.05]" style="padding-top: max(1.5rem, env(safe-area-inset-top, 0px));">
-            <span class="font-display font-extrabold text-2xl tracking-[0.22em] bg-gradient-to-b from-slate-950 to-slate-600 dark:from-white dark:to-slate-400 bg-clip-text text-transparent select-none">fly</span>
+        <header class="sticky top-0 z-30 pb-3 flex items-center justify-between gap-3 bg-[#F9FAFB]/80 dark:bg-[#0B0E14]/80 backdrop-blur-xl border-b border-slate-200/50 dark:border-white/[0.05]">
+            <span class="brand-title font-display font-extrabold text-xl sm:text-2xl tracking-[0.18em] bg-gradient-to-b from-slate-950 to-slate-600 dark:from-white dark:to-slate-400 bg-clip-text text-transparent select-none">fly</span>
             <button
                 type="button"
                 onclick="openHub('library')"
                 aria-label="Settings"
                 title="Settings"
-                class="w-10 h-10 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white bg-white/70 dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.09] border border-slate-200/70 dark:border-white/[0.07] shadow-sm transition-all duration-300"
+                class="flex-shrink-0 w-11 h-11 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white bg-white/70 dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.09] border border-slate-200/70 dark:border-white/[0.07] shadow-sm transition-all duration-300"
             >
                 <i data-lucide="settings" class="w-4 h-4"></i>
             </button>
         </header>
 
         <!-- Main View Container -->
-        <main id="main-view" class="flex-1 flex flex-col min-h-0 px-7 py-7 overflow-y-auto no-scrollbar overscroll-contain"></main>
+        <main id="main-view" class="flex flex-col py-5 no-scrollbar"></main>
 
         <!-- fly hub Modal/Drawer -->
         <div id="hub-overlay" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-slate-950/35 dark:bg-black/70 backdrop-blur-md" style="padding-bottom: env(safe-area-inset-bottom, 0px);">
-            <div id="hub-sheet" class="w-full max-w-md h-[min(86dvh,86vh)] sm:h-[min(80dvh,80vh)] max-h-[100dvh] bg-[#F9FAFB]/95 dark:bg-[#0E121A]/95 backdrop-blur-2xl rounded-t-[2rem] sm:rounded-[2rem] border border-white/60 dark:border-white/[0.08] shadow-2xl flex flex-col overflow-hidden transform translate-y-5 opacity-0 transition-all duration-300" style="padding-bottom: env(safe-area-inset-bottom, 0px);">
+            <div id="hub-sheet" class="bg-[#F9FAFB]/95 dark:bg-[#0E121A]/95 backdrop-blur-2xl rounded-t-[2rem] sm:rounded-[2rem] border border-white/60 dark:border-white/[0.08] shadow-2xl flex flex-col transform translate-y-5 opacity-0 transition-all duration-300">
                 <div class="px-6 pt-6 pb-4 flex items-center justify-between border-b border-slate-200/60 dark:border-white/[0.06]">
                     <h2 class="font-display font-bold text-base lowercase tracking-[0.1em]">fly hub</h2>
                     <button type="button" onclick="closeHub()" aria-label="Close fly hub" class="w-8 h-8 rounded-full bg-slate-200/60 dark:bg-white/[0.07] flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-300/70 dark:hover:bg-white/[0.12] transition-colors">
@@ -285,14 +365,14 @@
                 </div>
 
                 <!-- Lowercase Tabs -->
-                <div class="px-5 py-3 border-b border-slate-200/60 dark:border-white/[0.06] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                    <button type="button" data-hub-tab="library" onclick="switchHubTab('library')" class="hub-tab flex-1 text-xs font-medium py-2 px-3 rounded-xl lowercase transition-all whitespace-nowrap">library</button>
-                    <button type="button" data-hub-tab="progress" onclick="switchHubTab('progress')" class="hub-tab flex-1 text-xs font-medium py-2 px-3 rounded-xl lowercase transition-all whitespace-nowrap">progress</button>
-                    <button type="button" data-hub-tab="curve" onclick="switchHubTab('curve')" class="hub-tab flex-1 text-xs font-medium py-2 px-3 rounded-xl lowercase transition-all whitespace-nowrap">curve</button>
-                    <button type="button" data-hub-tab="settings" onclick="switchHubTab('settings')" class="hub-tab flex-1 text-xs font-medium py-2 px-3 rounded-xl lowercase transition-all whitespace-nowrap">settings</button>
+                <div class="hub-tabs-row px-3 py-3 border-b border-slate-200/60 dark:border-white/[0.06] no-scrollbar">
+                    <button type="button" data-hub-tab="library" onclick="switchHubTab('library')" class="hub-tab text-xs font-medium py-2 px-2 rounded-xl lowercase transition-all">library</button>
+                    <button type="button" data-hub-tab="progress" onclick="switchHubTab('progress')" class="hub-tab text-xs font-medium py-2 px-2 rounded-xl lowercase transition-all">progress</button>
+                    <button type="button" data-hub-tab="curve" onclick="switchHubTab('curve')" class="hub-tab text-xs font-medium py-2 px-2 rounded-xl lowercase transition-all">curve</button>
+                    <button type="button" data-hub-tab="settings" onclick="switchHubTab('settings')" class="hub-tab text-xs font-medium py-2 px-2 rounded-xl lowercase transition-all">settings</button>
                 </div>
 
-                <div id="hub-body" class="flex-1 min-h-0 overflow-y-auto no-scrollbar p-6 overscroll-contain"></div>
+                <div id="hub-body" class="no-scrollbar p-4 sm:p-6"></div>
             </div>
         </div>
 
@@ -566,14 +646,14 @@
                         <button
                             type="button"
                             onclick="setView('create')"
-                            class="fly-sheen w-full py-6 rounded-[1.75rem] bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-lg tracking-[0.22em] border border-slate-800/60 dark:border-white fly-card fly-card-hover hover:-translate-y-1 active:scale-[0.985] transition-all duration-300"
+                            class="fly-sheen w-full py-6 rounded-[1.75rem] bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-base sm:text-lg tracking-[0.14em] sm:tracking-[0.22em] border border-slate-800/60 dark:border-white fly-card fly-card-hover hover:-translate-y-1 active:scale-[0.985] transition-all duration-300"
                         >
                             CREATE
                         </button>
                         <button
                             type="button"
                             onclick="setView('revise')"
-                            class="fly-sheen w-full py-6 rounded-[1.75rem] bg-white/85 dark:bg-white/[0.05] backdrop-blur-md text-slate-900 dark:text-white border border-slate-200/90 dark:border-white/[0.1] font-display font-bold text-lg tracking-[0.22em] fly-card fly-card-hover hover:-translate-y-1 active:scale-[0.985] transition-all duration-300"
+                            class="fly-sheen w-full py-6 rounded-[1.75rem] bg-white/85 dark:bg-white/[0.05] backdrop-blur-md text-slate-900 dark:text-white border border-slate-200/90 dark:border-white/[0.1] font-display font-bold text-base sm:text-lg tracking-[0.14em] sm:tracking-[0.22em] fly-card fly-card-hover hover:-translate-y-1 active:scale-[0.985] transition-all duration-300"
                         >
                             REVISE
                         </button>
@@ -851,8 +931,8 @@
             document.querySelectorAll('.hub-tab').forEach(btn => {
                 const active = btn.getAttribute('data-hub-tab') === tab;
                 btn.className = active
-                    ? 'hub-tab flex-1 text-xs font-semibold py-2 px-3 rounded-xl lowercase transition-colors whitespace-nowrap bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                    : 'hub-tab flex-1 text-xs font-medium py-2 px-3 rounded-xl lowercase transition-colors whitespace-nowrap text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800';
+                    ? 'hub-tab text-xs font-semibold py-2 px-2 rounded-xl lowercase transition-colors bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                    : 'hub-tab text-xs font-medium py-2 px-2 rounded-xl lowercase transition-colors text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800';
             });
 
             renderHubBody();
@@ -1190,38 +1270,10 @@
                 navigator.serviceWorker.register('./sw.js').catch(() => {});
             }
 
-            /* Root-level fix: prevent pull-to-refresh / accidental reloads while keeping smooth scroll */
-            let touchStartY = 0;
-            let touchStartX = 0;
-            document.addEventListener('touchstart', e => {
-                if (e.touches.length === 1) {
-                    touchStartY = e.touches[0].clientY;
-                    touchStartX = e.touches[0].clientX;
-                }
-            }, { passive: true });
-
-            document.addEventListener('touchmove', e => {
-                if (e.touches.length !== 1) return;
-                const deltaY = e.touches[0].clientY - touchStartY;
-                const deltaX = Math.abs(e.touches[0].clientX - touchStartX);
-
-                /* Allow intentional horizontal gestures (hub tabs on narrow screens) */
-                if (deltaX > Math.abs(deltaY)) return;
-
-                /* Only block downward pull when at top of a scroll container */
-                if (deltaY <= 0) return;
-
-                const scrollable = e.target.closest('#hub-body, #main-view, textarea, .overflow-y-auto, #dialog-box');
-                if (!scrollable || scrollable.scrollTop <= 0) {
-                    if (e.cancelable) e.preventDefault();
-                }
-            }, { passive: false });
-
-            /* Keep focused inputs visible when the soft keyboard opens (iOS/Android) */
+            /* Soft keyboard: keep focused field in view */
             if (window.visualViewport) {
                 const vv = window.visualViewport;
                 const onVV = () => {
-                    document.documentElement.style.setProperty('--vvh', vv.height + 'px');
                     const active = document.activeElement;
                     if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
                         setTimeout(() => {
@@ -1230,12 +1282,13 @@
                     }
                 };
                 vv.addEventListener('resize', onVV);
-                vv.addEventListener('scroll', onVV);
             }
 
-            /* Orientation / resize: force a reflow so dvh/svh settle after rotation */
             window.addEventListener('orientationchange', () => {
-                setTimeout(() => window.scrollTo(0, 0), 100);
+                setTimeout(() => {
+                    const main = document.getElementById('main-view');
+                    if (main) main.scrollTop = Math.min(main.scrollTop, main.scrollHeight);
+                }, 150);
             });
         });
     </script>
