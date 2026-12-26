@@ -6,7 +6,10 @@
   "start_url": "/fly/",
   "display": "standalone",
   "orientation": "portrait",
-  "categories": ["education", "productivity"],
+  "categories": [
+    "education",
+    "productivity"
+  ],
   "background_color": "#F9FAFB",
   "theme_color": "#F9FAFB",
   "icons": [
@@ -22,5 +25,10 @@
       "type": "image/png",
       "purpose": "maskable"
     }
-  ]
+  ],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "lang": "en"
 }
