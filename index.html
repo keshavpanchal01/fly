@@ -253,6 +253,8 @@
         #hub-sheet {
             width: 100%;
             max-width: 28rem;
+            /* Fixed height so tab content changes never shift the panel position */
+            height: min(90dvh, 90vh);
             max-height: min(90dvh, 90vh);
             padding-bottom: env(safe-area-inset-bottom, 0px);
             overflow: hidden;
