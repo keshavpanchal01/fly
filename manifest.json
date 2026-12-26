@@ -5,7 +5,7 @@
   "id": "/fly/",
   "start_url": "/fly/",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "categories": [
     "education",
     "productivity"
