@@ -8,7 +8,8 @@
     <meta name="apple-mobile-web-app-title" content="fly">
     <link rel="apple-touch-icon" href="icon-512.png">
     <link rel="manifest" href="manifest.json">
-<!-- ... existing code ... -->
+    <style>
+        /* ... existing code ... */
         /* Increase all font sizes by ~20% while maintaining proportions */
         html {
             font-size: 120%;
@@ -48,9 +49,14 @@
         #hub-sheet {
             padding-bottom: env(safe-area-inset-bottom);
         }
-
         /* Light Theme only: darken text colours by ~33% for readability & contrast */
+        /* ... existing code ... */
+    </style>
 <!-- ... existing code ... -->
+    <script>
+        /* ... existing code ... */
+        document.addEventListener('DOMContentLoaded', () => {
+            /* ... existing code ... */
             /* Root-level fix: prevent pull-to-refresh while preserving smooth iOS scrolling */
             let touchStartY = 0;
             let touchStartX = 0;
