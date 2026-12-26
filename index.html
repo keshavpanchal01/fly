@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>fly — Minimal Spaced Repetition</title>
     <meta name="theme-color" content="#F9FAFB">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
     <link rel="manifest" href="manifest.json">
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -138,6 +140,13 @@
         /* Increase all font sizes by ~20% while maintaining proportions */
         html {
             font-size: 120%;
+            overscroll-behavior-y: none;
+        }
+        body {
+            overscroll-behavior-y: none;
+        }
+        #main-view, #hub-body {
+            overscroll-behavior-y: contain;
         }
 
         /* Light Theme only: darken text colours by ~33% for readability & contrast */
