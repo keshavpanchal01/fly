@@ -2,9 +2,11 @@
   "name": "fly",
   "short_name": "fly",
   "description": "Ultra-minimal flashcard app with spaced repetition",
-  "id": "/",
-  "start_url": "/",
+  "id": "/fly/",
+  "start_url": "/fly/",
   "display": "standalone",
+  "orientation": "portrait",
+  "categories": ["education", "productivity"],
   "background_color": "#F9FAFB",
   "theme_color": "#F9FAFB",
   "icons": [
@@ -12,7 +14,13 @@
       "src": "icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
