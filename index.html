@@ -140,7 +140,18 @@
         /* Increase all font sizes by ~20% while maintaining proportions */
         html {
             font-size: 120%;
+            overscroll-behavior: none;
             overscroll-behavior-y: none;
+        }
+        body {
+            overscroll-behavior: none;
+            overscroll-behavior-y: none;
+            touch-action: pan-x pan-y;
+        }
+        #main-view, #hub-body {
+            overscroll-behavior: contain;
+            overscroll-behavior-y: contain;
+            -webkit-overflow-scrolling: touch;
         }
         body {
             overscroll-behavior-y: none;
@@ -1113,6 +1124,23 @@
             if ('serviceWorker' in navigator) {
                 navigator.serviceWorker.register('./sw.js').catch(() => {});
             }
+
+            /* Root-level fix: prevent Chrome/WebView pull-to-refresh reload */
+            let touchStartY = 0;
+            document.addEventListener('touchstart', e => {
+                if (e.touches.length === 1) touchStartY = e.touches[0].clientY;
+            }, { passive: true });
+
+            document.addEventListener('touchmove', e => {
+                if (e.touches.length !== 1) return;
+                const deltaY = e.touches[0].clientY - touchStartY;
+                if (deltaY <= 0) return;
+
+                const scrollable = e.target.closest('#hub-body, #main-view, textarea');
+                if (!scrollable || scrollable.scrollTop <= 0) {
+                    if (e.cancelable) e.preventDefault();
+                }
+            }, { passive: false });
         });
     </script>
 </body>
