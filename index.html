@@ -789,12 +789,14 @@
                 container.innerHTML = state.revisingStackId ? reviseSessionTemplate() : revisePickerTemplate();
             }
             lucide.createIcons();
+            mountHomeScene();
         }
 
         function homeTemplate() {
             return `
-                <div class="flex-1 flex flex-col justify-center items-center gap-5 animate-glide-in w-full">
-                    <div class="w-full max-w-5xl mx-auto grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 md:gap-6 animate-float-gentle">
+                <div id="home-stage" class="relative flex-1 flex flex-col justify-center items-center gap-5 animate-glide-in w-full">
+                    <canvas id="home-scene" class="absolute inset-0 w-full h-full pointer-events-none select-none" aria-hidden="true"></canvas>
+                    <div id="home-actions" class="relative z-10 w-full max-w-5xl mx-auto grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 md:gap-6 animate-float-gentle">
                         <button
                             type="button"
                             onclick="setView('create')"
@@ -812,6 +814,202 @@
                     </div>
                 </div>
             `;
+        }
+
+        /* ---------------- Home ambience (decorative only) ---------------- */
+        let stopHomeScene = null;
+
+        function mountHomeScene() {
+            if (stopHomeScene) {
+                stopHomeScene();
+                stopHomeScene = null;
+            }
+            const stage = document.getElementById('home-stage');
+            const canvas = document.getElementById('home-scene');
+            const actions = document.getElementById('home-actions');
+            const ctx = canvas && canvas.getContext('2d');
+            if (!stage || !actions || !ctx) return;
+
+            const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+            const born = performance.now();
+            let raf = null;
+            let W = 0, H = 0, top = 0, bottom = 0;
+
+            const motes = Array.from({ length: 22 }, (_, i) => ({
+                x: (i * 0.618034) % 1,
+                y: (i * 0.414214 + 0.13) % 1,
+                r: 0.6 + (i % 3) * 0.35,
+                speed: 0.004 + (i % 5) * 0.0012,
+                phase: i * 1.7
+            }));
+
+            function measure() {
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                W = stage.clientWidth;
+                H = stage.clientHeight;
+                top = actions.offsetTop;
+                bottom = top + actions.offsetHeight;
+                canvas.width = Math.max(1, Math.round(W * dpr));
+                canvas.height = Math.max(1, Math.round(H * dpr));
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            }
+
+            const clamp01 = v => Math.max(0, Math.min(1, v));
+            const ease = v => 1 - Math.pow(1 - clamp01(v), 3);
+
+            /* Stroke a curve y = fn(u), u in [from, to], fading out at both screen edges */
+            function trace(fn, from, to, rgb, alpha, width) {
+                if (to <= from) return;
+                const grad = ctx.createLinearGradient(0, 0, W, 0);
+                grad.addColorStop(0, `rgba(${rgb}, 0)`);
+                grad.addColorStop(0.18, `rgba(${rgb}, ${alpha})`);
+                grad.addColorStop(0.82, `rgba(${rgb}, ${alpha})`);
+                grad.addColorStop(1, `rgba(${rgb}, 0)`);
+                ctx.strokeStyle = grad;
+                ctx.lineWidth = width;
+                ctx.beginPath();
+                const steps = Math.max(2, Math.ceil((to - from) * 180));
+                for (let i = 0; i <= steps; i++) {
+                    const u = from + (to - from) * (i / steps);
+                    if (i === 0) ctx.moveTo(u * W, fn(u));
+                    else ctx.lineTo(u * W, fn(u));
+                }
+                ctx.stroke();
+            }
+
+            function dot(x, y, r, rgb, alpha) {
+                ctx.fillStyle = `rgba(${rgb}, ${alpha})`;
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            /* A soft point of light with a short tail, gliding along a curve */
+            function glide(fn, u, rgb, strength, floor = 0) {
+                const fade = Math.sin(Math.PI * clamp01(u)) * strength;
+                for (let i = 0; i < 6; i++) {
+                    trace(fn, Math.max(floor, u - 0.13 + i * 0.0217), u - 0.13 + (i + 1) * 0.0217, rgb, fade * (i + 1) / 8, 1.4);
+                }
+                const x = u * W;
+                const y = fn(u);
+                const halo = ctx.createRadialGradient(x, y, 0, x, y, 12);
+                halo.addColorStop(0, `rgba(${rgb}, ${fade * 0.35})`);
+                halo.addColorStop(1, `rgba(${rgb}, 0)`);
+                ctx.fillStyle = halo;
+                ctx.fillRect(x - 12, y - 12, 24, 24);
+                dot(x, y, 1.7, rgb, fade);
+            }
+
+            function draw(now) {
+                const moving = !still.matches;
+                const t = moving ? (now - born) / 1000 : 0;
+                const intro = moving ? ease(t / 2.4) : 1;
+                const dark = document.documentElement.classList.contains('dark');
+                const ink = dark ? '203, 213, 225' : '71, 85, 105';
+                ctx.clearRect(0, 0, W, H);
+                ctx.lineCap = 'round';
+
+                /* Breathing light behind the two actions */
+                const breath = 0.5 + 0.5 * Math.sin(t * 0.55);
+                const cy = (top + bottom) / 2;
+                ctx.save();
+                ctx.translate(W / 2, cy);
+                ctx.scale(1, 0.55);
+                const reach = Math.max(1, Math.min(W * 0.5, 560));
+                const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
+                glow.addColorStop(0, `rgba(148, 163, 184, ${(dark ? 0.09 : 0.11) + breath * 0.05})`);
+                glow.addColorStop(1, 'rgba(148, 163, 184, 0)');
+                ctx.fillStyle = glow;
+                ctx.fillRect(-reach, -reach, reach * 2, reach * 2);
+                ctx.restore();
+
+                /* Drifting motes */
+                for (const m of motes) {
+                    const y = (((m.y - t * m.speed) % 1) + 1) % 1;
+                    const x = m.x * W + Math.sin(t * 0.18 + m.phase) * 8;
+                    const twinkle = 0.55 + 0.45 * Math.sin(t * 0.7 + m.phase);
+                    dot(x, y * H, m.r, ink, (dark ? 0.3 : 0.22) * twinkle * Math.sin(Math.PI * y) * intro);
+                }
+
+                /* Upper space: two quiet flight paths */
+                if (top > 64) {
+                    const rise = Math.min(top * 0.34, 90);
+                    const base = top * 0.66;
+                    const high = u => base - Math.sin(Math.PI * u) * rise + (u - 0.5) * rise * 0.5;
+                    const low = u => base + 16 - Math.sin(Math.PI * u) * rise * 0.6 - (u - 0.5) * rise * 0.35;
+                    trace(high, 0, intro, ink, dark ? 0.2 : 0.18, 1);
+                    ctx.setLineDash([2, 7]);
+                    trace(low, 0, intro, ink, dark ? 0.16 : 0.15, 1);
+                    ctx.setLineDash([]);
+                    if (moving && t > 2) glide(high, ((t - 2) % 13) / 13, ink, 0.75);
+                }
+
+                /* Lower space: recall curve, reviews at widening intervals, each decaying more slowly */
+                const room = H - bottom;
+                if (room > 64) {
+                    const amp = Math.min(room * 0.34, 84);
+                    const crest = bottom + (room - amp) * 0.5;
+                    const marks = [0.14, 0.26, 0.42, 0.62, 0.88];
+                    const depth = [1, 0.82, 0.64, 0.48, 0.34];
+                    const curve = u => {
+                        let i = marks.length - 1;
+                        while (i > 0 && u < marks[i]) i--;
+                        const start = u < marks[0] ? 0 : marks[i];
+                        const end = u < marks[0] ? marks[0] : (marks[i + 1] || 1);
+                        const d = u < marks[0] ? 1 : depth[i];
+                        const k = (u - start) / (end - start);
+                        return crest + amp * d * (1 - Math.exp(-2.4 * k)) / (1 - Math.exp(-2.4));
+                    };
+                    /* Split at each review so the jump back to full recall stays crisp */
+                    const edges = [0, ...marks, 1];
+                    for (let i = 0; i < edges.length - 1; i++) {
+                        trace(curve, edges[i], Math.min(edges[i + 1] - 0.0005, intro), ink, dark ? 0.26 : 0.24, 1.1);
+                    }
+                    const travel = moving && t > 2.4 ? ((t - 2.4) % 15) / 15 : -1;
+                    for (const m of marks) {
+                        if (m > intro) continue;
+                        const since = travel - m;
+                        const pulse = since >= 0 && since < 0.1 ? 1 - since / 0.1 : 0;
+                        dot(m * W, crest, 2.2, ink, 0.5);
+                        ctx.strokeStyle = `rgba(${ink}, ${0.16 + pulse * 0.3})`;
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.arc(m * W, crest, 5.5 + (pulse ? (1 - pulse) * 9 : 0), 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                    if (travel >= 0) glide(curve, travel, ink, 0.8, Math.max(0, ...marks.filter(m => m <= travel)));
+                }
+            }
+
+            function loop(now) {
+                raf = requestAnimationFrame(loop);
+                /* Rest while the hub covers the page */
+                if (!document.getElementById('hub-overlay').classList.contains('hidden')) return;
+                draw(now);
+            }
+
+            function refresh() {
+                measure();
+                draw(performance.now());
+            }
+
+            function sync() {
+                cancelAnimationFrame(raf);
+                raf = null;
+                refresh();
+                if (!still.matches) raf = requestAnimationFrame(loop);
+            }
+
+            const observer = window.ResizeObserver ? new ResizeObserver(refresh) : null;
+            if (observer) observer.observe(stage);
+            if (still.addEventListener) still.addEventListener('change', sync);
+            sync();
+
+            stopHomeScene = () => {
+                cancelAnimationFrame(raf);
+                if (observer) observer.disconnect();
+                if (still.removeEventListener) still.removeEventListener('change', sync);
+            };
         }
 
         function createTemplate() {
@@ -1137,13 +1335,16 @@
                         else if (due > 0) meta = `${due} due`;
 
                         return `
-                            <button type="button" onclick="state.selectedStackId='${stk.id}'; renderHubBody(); resetHubScroll();" class="w-full min-w-0 bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-3 text-left hover:border-slate-400 transition-colors">
-                                <span class="font-display font-semibold text-sm min-w-0 break-words">${esc(stk.name)}</span>
-                                <span class="text-xs text-slate-500 flex items-center gap-1.5 flex-shrink-0">
-                                    <span>${meta}</span>
-                                    <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-                                </span>
-                            </button>
+                            <div class="w-full min-w-0 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 flex items-center hover:border-slate-400 transition-colors">
+                                <button type="button" onclick="state.selectedStackId='${stk.id}'; renderHubBody(); resetHubScroll();" class="flex-1 self-stretch min-w-0 rounded-2xl p-4 pr-1 flex items-center justify-between gap-3 text-left">
+                                    <span class="font-display font-semibold text-sm min-w-0 break-words">${esc(stk.name)}</span>
+                                    <span class="text-xs text-slate-500 flex items-center gap-1.5 flex-shrink-0">
+                                        <span>${meta}</span>
+                                        <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+                                    </span>
+                                </button>
+                                <button type="button" onclick="openDeleteStackDialog('${stk.id}')" aria-label="Delete subject ${esc(stk.name)}" title="Delete subject" class="w-11 h-11 mr-1 flex-shrink-0 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                            </div>
                         `;
                     }).join('')}
                 </div>
@@ -1219,6 +1420,46 @@
             saveData();
             renderHubBody();
             toast('deleted', 'trash-2');
+        }
+
+        function openDeleteStackDialog(stackId) {
+            const stk = state.stacks.find(s => s.id === stackId);
+            if (!stk) return;
+            const count = state.cards.filter(c => c.stackId === stackId).length;
+            const detail = count === 0
+                ? 'It has no cards.'
+                : `Its ${count} ${count === 1 ? 'card' : 'cards'} and review history will be deleted too.`;
+            openDialog(`
+                <div class="space-y-5">
+                    <div class="space-y-2">
+                        <h3 class="font-display font-bold text-base">Delete Subject</h3>
+                        <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                            Delete “${esc(stk.name)}”? ${detail} This action cannot be undone.
+                        </p>
+                    </div>
+                    <div class="flex justify-end gap-2 flex-wrap">
+                        <button type="button" onclick="closeDialog()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/[0.12] transition-colors">Cancel</button>
+                        <button type="button" onclick="deleteStack('${stk.id}')" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors">Delete</button>
+                    </div>
+                </div>
+            `);
+        }
+
+        function deleteStack(stackId) {
+            if (!state.stacks.some(s => s.id === stackId)) return; // ignore double taps
+            state.stacks = state.stacks.filter(s => s.id !== stackId);
+            state.cards = state.cards.filter(c => c.stackId !== stackId); // review history lives on each card
+            if (state.selectedStackId === stackId) state.selectedStackId = null;
+            if (state.revisingStackId === stackId) {
+                state.revisingStackId = null;
+                state.reviseQueue = [];
+                state.reviseIndex = 0;
+                state.flipped = false;
+            }
+            saveData();
+            closeDialog();
+            renderHubBody();
+            toast('subject deleted', 'trash-2');
         }
 
         function hubProgressHTML() {
