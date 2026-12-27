@@ -1,0 +1,464 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", sans-serif;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  #fly-root {
+    height: 100%;
+  }
+}
+
+
+        /* 3D card flip helpers */
+        .perspective-1200 {
+            perspective: 1200px;
+        }
+        .transform-style-3d {
+            transform-style: preserve-3d;
+            transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .backface-hidden {
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+        }
+        .rotate-y-180 {
+            transform: rotateY(180deg);
+        }
+
+        /* Premium flight & glide animations */
+        @keyframes glideIn {
+            0% { opacity: 0; transform: translateY(20px) scale(0.985); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes flyAwayUp {
+            0% { opacity: 1; transform: translateY(0) scale(1); }
+            100% { opacity: 0; transform: translateY(-88px) translateX(18px) rotate(1.5deg) scale(0.94); }
+        }
+        @keyframes subtleFloat {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-4px); }
+        }
+        .animate-glide-in {
+            animation: glideIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .animate-fly-away {
+            animation: flyAwayUp 0.38s cubic-bezier(0.55, 0, 1, 0.45) forwards;
+            pointer-events: none;
+        }
+        .animate-float-gentle {
+            animation: subtleFloat 6s ease-in-out infinite;
+        }
+
+        /* Subtle light-sheen sweep on primary surfaces */
+        .fly-sheen {
+            position: relative;
+            overflow: hidden;
+        }
+        .fly-sheen::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -120%;
+            width: 65%;
+            height: 100%;
+            background: linear-gradient(
+                105deg,
+                transparent 0%,
+                rgba(255, 255, 255, 0.14) 50%,
+                transparent 100%
+            );
+            transform: skewX(-18deg);
+            transition: left 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+            pointer-events: none;
+        }
+        .fly-sheen:hover::after {
+            left: 150%;
+        }
+
+        /* Ambient backdrop depth */
+        .fly-ambient-light {
+            background-image:
+                radial-gradient(circle at 50% -12%, rgba(148, 163, 184, 0.16), transparent 55%),
+                radial-gradient(circle at 100% 100%, rgba(203, 213, 225, 0.12), transparent 45%);
+        }
+        .dark .fly-ambient-light {
+            background-image:
+                radial-gradient(circle at 50% -12%, rgba(51, 65, 85, 0.35), transparent 55%),
+                radial-gradient(circle at 100% 100%, rgba(30, 41, 59, 0.4), transparent 45%);
+        }
+
+        /* Diffused layered elevation */
+        .fly-card {
+            box-shadow:
+                0 12px 32px -8px rgba(15, 23, 42, 0.08),
+                0 2px 6px -1px rgba(15, 23, 42, 0.04),
+                inset 0 1px 0 rgba(255, 255, 255, 0.7);
+        }
+        .dark .fly-card {
+            box-shadow:
+                0 16px 36px -10px rgba(0, 0, 0, 0.5),
+                0 2px 6px rgba(0, 0, 0, 0.3),
+                inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        }
+        .fly-card-hover:hover {
+            box-shadow:
+                0 20px 40px -10px rgba(15, 23, 42, 0.13),
+                0 4px 10px -2px rgba(15, 23, 42, 0.06),
+                inset 0 1px 0 rgba(255, 255, 255, 0.8);
+        }
+        .dark .fly-card-hover:hover {
+            box-shadow:
+                0 22px 44px -10px rgba(0, 0, 0, 0.65),
+                0 4px 12px rgba(0, 0, 0, 0.4),
+                inset 0 1px 0 rgba(255, 255, 255, 0.1);
+        }
+
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        /* —— Mobile-first layout foundation (single vertical scroll model) —— */
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+        html {
+            /* Keep base closer to 16px so rem-based Tailwind padding fits narrow phones */
+            font-size: 100%;
+            height: 100%;
+            width: 100%;
+            max-width: 100%;
+            overflow: hidden; /* page itself never scrolls or bounces */
+            overscroll-behavior: none;
+            -webkit-text-size-adjust: 100%;
+            text-size-adjust: 100%;
+        }
+        body {
+            height: 100%;
+            width: 100%;
+            max-width: 100%;
+            margin: 0;
+            overflow: hidden; /* only inner panes scroll */
+            overscroll-behavior: none;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-overflow-scrolling: touch;
+            /* Allow vertical pan on the document level so nested scroll works */
+            touch-action: pan-y;
+        }
+        button, a, [onclick], input, textarea, select, [role="button"] {
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+        }
+        input, textarea, select {
+            font-size: max(16px, 1em); /* prevent iOS focus zoom */
+            max-width: 100%;
+        }
+
+        /* Full-bleed on phones and tablets; wide framed shell on laptops/desktops */
+        .app-shell {
+            height: 100%;
+            height: 100dvh;
+            height: 100svh;
+            width: 100%;
+            max-width: 100%;
+            margin-left: auto;
+            margin-right: auto;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden; /* clip; children scroll */
+            position: relative;
+            border-left-width: 0 !important;
+            border-right-width: 0 !important;
+            box-shadow: none !important;
+        }
+
+        /* Header never causes horizontal overflow */
+        header {
+            flex-shrink: 0;
+            width: 100%;
+            max-width: 100%;
+            padding-top: max(1.25rem, env(safe-area-inset-top, 0px));
+            padding-left: max(1rem, env(safe-area-inset-left, 0px));
+            padding-right: max(1rem, env(safe-area-inset-right, 0px));
+            box-sizing: border-box;
+        }
+        header .brand-title {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* THE vertical scroller for main content — both directions */
+        #main-view {
+            flex: 1 1 auto;
+            min-height: 0; /* critical for flex child scrolling */
+            width: 100%;
+            max-width: 100%;
+            overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior-y: contain;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+            padding-left: max(1rem, env(safe-area-inset-left, 0px));
+            padding-right: max(1rem, env(safe-area-inset-right, 0px));
+            padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
+            box-sizing: border-box;
+        }
+
+        /* Ensure every screen's content stays inside the viewport width */
+        #main-view > *,
+        #hub-body > *,
+        #dialog-box,
+        #dialog-box * {
+            max-width: 100%;
+        }
+        #main-view button,
+        #hub-body button {
+            max-width: 100%;
+        }
+
+        /* Hub sheet */
+        #hub-overlay {
+            overscroll-behavior: none;
+        }
+        #hub-sheet {
+            width: 100%;
+            max-width: 28rem;
+            /* Fixed height so tab content changes never shift the panel position */
+            height: min(90dvh, 90vh);
+            max-height: min(90dvh, 90vh);
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+            overflow: hidden;
+        }
+        #hub-body {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior-y: contain;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+        }
+
+        /* Hub tabs: fit within width, no forced horizontal page scroll */
+        .hub-tabs-row {
+            display: flex;
+            flex-shrink: 0;
+            width: 100%;
+            max-width: 100%;
+            gap: 0.25rem;
+            overflow-x: auto;
+            overflow-y: hidden;
+            overscroll-behavior-x: contain;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
+        }
+        .hub-tab {
+            flex: 1 1 0;
+            min-width: 0;
+            min-height: 44px;
+            touch-action: manipulation;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* Global: nothing wider than viewport */
+        img, canvas, video, svg, table {
+            max-width: 100%;
+            height: auto;
+        }
+        #toast {
+            top: max(5rem, calc(env(safe-area-inset-top, 0px) + 3.5rem));
+            left: 50%;
+            max-width: calc(100vw - 2rem);
+        }
+
+        /* Slightly larger type without blowing out rem-based spacing */
+        .app-shell {
+            font-size: 1.05rem;
+        }
+
+        /* Word wrapping for user-generated content */
+        #main-view p, #main-view span, #hub-body p, #hub-body span, #hub-body button, #dialog-box p, #dialog-box span, #dialog-box button {
+            overflow-wrap: break-word;
+        }
+        #dialog-box {
+            max-height: calc(100dvh - 2.5rem);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+        }
+        #dialog-overlay {
+            padding: max(1.25rem, env(safe-area-inset-top, 0px)) max(1.25rem, env(safe-area-inset-right, 0px)) max(1.25rem, env(safe-area-inset-bottom, 0px)) max(1.25rem, env(safe-area-inset-left, 0px));
+        }
+        #hub-overlay {
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+        }
+
+        /* Tablet: full-width shell with generous gutters and wider sheets */
+        @media (min-width: 40rem) {
+            header {
+                padding-left: max(2rem, env(safe-area-inset-left, 0px));
+                padding-right: max(2rem, env(safe-area-inset-right, 0px));
+            }
+            #main-view {
+                padding-left: max(2rem, env(safe-area-inset-left, 0px));
+                padding-right: max(2rem, env(safe-area-inset-right, 0px));
+            }
+            #hub-overlay {
+                padding: max(1.25rem, env(safe-area-inset-top, 0px)) max(1.25rem, env(safe-area-inset-right, 0px)) max(1.25rem, env(safe-area-inset-bottom, 0px)) max(1.25rem, env(safe-area-inset-left, 0px));
+            }
+            #hub-sheet {
+                max-width: 44rem;
+                height: min(86dvh, 48rem);
+                max-height: min(86dvh, 48rem);
+                padding-bottom: 0;
+            }
+            #dialog-box {
+                max-width: 32rem;
+                max-height: calc(100dvh - 3rem);
+            }
+            #main-view .revise-card {
+                height: clamp(20rem, 46dvh, 28rem);
+            }
+        }
+
+        /* Laptop & desktop: wide shell, never a narrow phone column */
+        @media (min-width: 64rem) {
+            .app-shell {
+                max-width: 90rem;
+                border-left-width: 1px !important;
+                border-right-width: 1px !important;
+                box-shadow: 0 0 80px rgba(15, 23, 42, 0.06) !important;
+            }
+            .dark .app-shell {
+                box-shadow: 0 0 80px rgba(0, 0, 0, 0.6) !important;
+            }
+            header {
+                padding-left: max(3rem, env(safe-area-inset-left, 0px));
+                padding-right: max(3rem, env(safe-area-inset-right, 0px));
+            }
+            #main-view {
+                padding-left: max(3rem, env(safe-area-inset-left, 0px));
+                padding-right: max(3rem, env(safe-area-inset-right, 0px));
+            }
+            #hub-sheet {
+                max-width: 60rem;
+                height: min(86dvh, 52rem);
+                max-height: min(86dvh, 52rem);
+            }
+        }
+
+        /* Short landscape (phones and short desktop windows): two-column revise flow & fitted modals */
+        @media (orientation: landscape) and (max-height: 32rem) {
+            #main-view {
+                padding-top: 0.75rem;
+                padding-bottom: 0.75rem;
+            }
+            #main-view .revise-layout {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) clamp(10.5rem, 26vw, 14rem);
+                grid-template-rows: auto minmax(0, 1fr);
+                column-gap: 1.25rem;
+                row-gap: 0.75rem;
+                align-items: start;
+            }
+            #main-view .revise-topbar {
+                grid-column: 2;
+                grid-row: 1;
+                margin-bottom: 0 !important;
+                flex-direction: column;
+                align-items: flex-end;
+                gap: 0.25rem;
+            }
+            #main-view .revise-topbar button {
+                margin-top: 0;
+                margin-bottom: 0;
+            }
+            #main-view .revise-card {
+                grid-column: 1;
+                grid-row: 1 / span 2;
+                height: 100%;
+                min-height: 0;
+                margin: 0;
+            }
+            #main-view .revise-face {
+                padding: 1.25rem !important;
+            }
+            #main-view .revise-mark-btn {
+                grid-column: 2;
+                grid-row: 2;
+                margin-top: 0;
+                padding-left: 0.5rem;
+                padding-right: 0.5rem;
+                line-height: 1.35;
+            }
+            #hub-overlay {
+                padding: max(0.75rem, env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px)) max(0.75rem, env(safe-area-inset-bottom, 0px)) max(0.75rem, env(safe-area-inset-left, 0px));
+            }
+            #hub-sheet {
+                height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+                max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+            }
+            #dialog-overlay {
+                padding: max(0.75rem, env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px)) max(0.75rem, env(safe-area-inset-bottom, 0px)) max(0.75rem, env(safe-area-inset-left, 0px));
+            }
+            #dialog-box {
+                max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+                padding: 1.25rem;
+            }
+        }
+
+        /* Keyboard focus and motion preferences */
+        button:focus-visible, [role="button"]:focus-visible, a:focus-visible {
+            outline: 2px solid #64748b;
+            outline-offset: 3px;
+        }
+        .dark button:focus-visible, .dark [role="button"]:focus-visible, .dark a:focus-visible {
+            outline-color: #94a3b8;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .animate-float-gentle { animation: none; }
+            .animate-glide-in { animation-duration: 0.01s; }
+            .transform-style-3d, #dialog-box, #hub-sheet { transition-duration: 0.01s; }
+        }
+
+        /* Light Theme only: darken text colours by ~33% for readability & contrast */
+        html:not(.dark) body,
+        html:not(.dark) .text-slate-900 {
+            color: #090e1a;
+        }
+        html:not(.dark) .text-slate-700 {
+            color: #1f2836;
+        }
+        html:not(.dark) .text-slate-600 {
+            color: #2f3846;
+        }
+        html:not(.dark) .text-slate-500 {
+            color: #414d5c;
+        }
+        html:not(.dark) .text-slate-400 {
+            color: #626c7b;
+        }
+        html:not(.dark) .text-red-500 {
+            color: #a02b2b;
+        }
+        html:not(.dark) .text-red-600 {
+            color: #931818;
+        }
+        html:not(.dark) .text-amber-600 {
+            color: #915004;
+        }
+
+        /* iOS zooms the page when a focused field is under 16px. */
+        @supports (-webkit-touch-callout: none) {
+            input, textarea, select { font-size: 16px; }
+        }

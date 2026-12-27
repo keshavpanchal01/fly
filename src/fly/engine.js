@@ -1,0 +1,1923 @@
+// @ts-nocheck
+        const STORAGE_KEY = 'memocurve_data_v1';
+        const THEME_KEY = 'memocurve_theme';
+        function paintIcons() {
+            try { if (window.lucide) window.paintIcons(); } catch (_) {}
+        }
+
+        const state = {
+            stacks: [],
+            cards: [],
+            view: 'home', // 'home' | 'create' | 'revise'
+            hubTab: 'library', // 'library' | 'progress' | 'curve' | 'settings'
+            selectedStackId: null,
+            revisingStackId: null,
+            reviseQueue: [],
+            reviseIndex: 0,
+            flipped: false,
+            curveRaf: null,
+            deletedStackIds: [],
+            deletedCardIds: [],
+            userTouched: false,
+            dirty: false,
+            syncedAt: null,
+            clearedAt: null,
+            pendingSeed: false,
+            syncing: false
+        };
+
+        /* ---------------- Date & Independent Spaced Repetition ---------------- */
+        function startOfLocalDay(input) {
+            if (typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input)) {
+                const parts = input.split('-');
+                return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+            }
+            const d = new Date(input);
+            return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+        }
+
+        function todayISO() {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
+        function offsetISO(daysAgo) {
+            const d = new Date();
+            d.setDate(d.getDate() - daysAgo);
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
+        function addDaysISO(iso, delta) {
+            const d = startOfLocalDay(iso);
+            d.setDate(d.getDate() + delta);
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
+        function daysSince(iso) {
+            const base = startOfLocalDay(iso);
+            const now = startOfLocalDay(new Date());
+            return Math.round((now - base) / 86400000);
+        }
+
+        function milestonesUpTo(maxDay) {
+            const list = [1, 3, 7, 30];
+            let day = 60;
+            const limit = Math.max(maxDay + 60, 90);
+            while (day <= limit) {
+                list.push(day);
+                day += 30;
+            }
+            return list;
+        }
+
+        function evaluateCard(card) {
+            const ageDays = Math.max(0, daysSince(card.creationDate));
+            const done = new Set(Array.isArray(card.completedMilestones) ? card.completedMilestones : []);
+            const schedule = milestonesUpTo(ageDays);
+
+            const overdue = [];
+            const dueToday = [];
+            let nextMilestone = null;
+
+            for (const m of schedule) {
+                if (done.has(m)) continue;
+                if (m < ageDays) overdue.push(m);
+                else if (m === ageDays) dueToday.push(m);
+                else if (nextMilestone === null) nextMilestone = m;
+            }
+
+            let status = 'upcoming';
+            if (overdue.length > 0) status = 'overdue';
+            else if (dueToday.length > 0) status = 'due';
+
+            const actionableMilestone = overdue.length > 0 ? overdue[0] : (dueToday.length > 0 ? dueToday[0] : null);
+            const countdown = status === 'overdue'
+                ? 'overdue'
+                : (status === 'due' ? 'today' : (nextMilestone !== null ? `in ${nextMilestone - ageDays}d` : 'done'));
+
+            return {
+                ageDays,
+                status,
+                overdue,
+                dueToday,
+                actionableMilestone,
+                nextMilestone,
+                countdown
+            };
+        }
+
+        /* ---------------- Storage ---------------- */
+        function seedSampleData() {
+            const s1 = 'stk_cog';
+            const s2 = 'stk_sys';
+            state.stacks = [
+                { id: s1, name: 'cognitive science', createdAt: offsetISO(10) },
+                { id: s2, name: 'system design', createdAt: offsetISO(8) }
+            ];
+            state.cards = [
+                {
+                    id: 'crd_1',
+                    stackId: s1,
+                    question: 'What is the spacing effect?',
+                    answer: 'Memory retention improves when reviews are spaced across increasing intervals rather than crammed.',
+                    creationDate: offsetISO(1),
+                    completedMilestones: [],
+                    history: []
+                },
+                {
+                    id: 'crd_2',
+                    stackId: s1,
+                    question: 'What is active recall?',
+                    answer: 'Retrieving information from memory without cues, strengthening neural pathways.',
+                    creationDate: offsetISO(4),
+                    completedMilestones: [1],
+                    history: [{ milestone: 1, completedAt: offsetISO(3) }]
+                },
+                {
+                    id: 'crd_3',
+                    stackId: s2,
+                    question: 'Latency vs. throughput?',
+                    answer: 'Latency is time per request; throughput is completed requests per unit of time.',
+                    creationDate: offsetISO(7),
+                    completedMilestones: [1, 3],
+                    history: [{ milestone: 1, completedAt: offsetISO(6) }, { milestone: 3, completedAt: offsetISO(4) }]
+                },
+                {
+                    id: 'crd_4',
+                    stackId: s2,
+                    question: 'What does a CDN do?',
+                    answer: 'Caches static content at edge locations closer to users to reduce round-trip time.',
+                    creationDate: offsetISO(0),
+                    completedMilestones: [],
+                    history: []
+                }
+            ];
+            state.userTouched = false;
+            state.dirty = false;
+            state.pendingSeed = false;
+            state.deletedStackIds = [];
+            state.deletedCardIds = [];
+            state.clearedAt = null;
+            saveData({ silent: true });
+        }
+
+        function loadData() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    state.stacks = (Array.isArray(parsed.stacks) ? parsed.stacks : []).filter(s => s && safeId(s.id));
+                    state.cards = (Array.isArray(parsed.cards) ? parsed.cards : []).filter(c => c && safeId(c.id) && safeId(c.stackId));
+                    state.deletedStackIds = (Array.isArray(parsed.deletedStackIds) ? parsed.deletedStackIds : []).filter(t => t && safeId(t.id));
+                    state.deletedCardIds = (Array.isArray(parsed.deletedCardIds) ? parsed.deletedCardIds : []).filter(t => t && safeId(t.id));
+                    state.userTouched = Boolean(parsed.userTouched);
+                    state.dirty = Boolean(parsed.dirty);
+                    state.syncedAt = parsed.syncedAt || null;
+                    state.clearedAt = parsed.clearedAt || null;
+                    state.pendingSeed = false;
+                    return;
+                }
+            } catch (err) {
+                console.error('Storage read error:', err);
+            }
+            state.stacks = [];
+            state.cards = [];
+            state.deletedStackIds = [];
+            state.deletedCardIds = [];
+            state.userTouched = false;
+            state.dirty = false;
+            state.syncedAt = null;
+            state.clearedAt = null;
+            state.pendingSeed = true;
+        }
+
+        function saveData(opts) {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                    stacks: state.stacks,
+                    cards: state.cards,
+                    deletedStackIds: state.deletedStackIds,
+                    deletedCardIds: state.deletedCardIds,
+                    userTouched: state.userTouched,
+                    dirty: state.dirty,
+                    syncedAt: state.syncedAt,
+                    clearedAt: state.clearedAt
+                }));
+            } catch (err) {
+                console.error('Storage write error:', err);
+            }
+            if (!opts || !opts.silent) scheduleCloudPush();
+        }
+
+        function markTouched(entity) {
+            const now = new Date().toISOString();
+            if (entity) entity.updatedAt = now;
+            state.userTouched = true;
+            state.dirty = true;
+            state.pendingSeed = false;
+            return now;
+        }
+
+        /* ---------------- Helpers ---------------- */
+        function esc(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function safeId(id) {
+            return /^[A-Za-z0-9_-]{1,80}$/.test(String(id || '')) ? String(id) : '';
+        }
+
+        function newId(prefix) {
+            return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        }
+
+        let toastTimeout = null;
+        function toast(message, iconName = 'check') {
+            const el = document.getElementById('toast');
+            document.getElementById('toast-text').textContent = message;
+            document.getElementById('toast-icon').setAttribute('data-lucide', iconName);
+            paintIcons();
+            el.classList.remove('opacity-0', '-translate-y-2');
+            el.classList.add('opacity-100', 'translate-y-0');
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                el.classList.remove('opacity-100', 'translate-y-0');
+                el.classList.add('opacity-0', '-translate-y-2');
+            }, 2000);
+        }
+
+        let dialogCloseTimer = null;
+        let hubCloseTimer = null;
+        let lastDialogTrigger = null;
+
+        function openDialog(html) {
+            clearTimeout(dialogCloseTimer);
+            const overlay = document.getElementById('dialog-overlay');
+            const box = document.getElementById('dialog-box');
+            lastDialogTrigger = document.activeElement;
+            box.innerHTML = html;
+            overlay.classList.remove('hidden');
+            overlay.classList.add('flex');
+            requestAnimationFrame(() => {
+                box.classList.remove('scale-95', 'opacity-0');
+                box.classList.add('scale-100', 'opacity-100');
+            });
+            paintIcons();
+        }
+
+        function closeDialog() {
+            clearTimeout(dialogCloseTimer);
+            const overlay = document.getElementById('dialog-overlay');
+            const box = document.getElementById('dialog-box');
+            box.classList.remove('scale-100', 'opacity-100');
+            box.classList.add('scale-95', 'opacity-0');
+            dialogCloseTimer = setTimeout(() => {
+                overlay.classList.add('hidden');
+                overlay.classList.remove('flex');
+                if (lastDialogTrigger && document.contains(lastDialogTrigger)) {
+                    try { lastDialogTrigger.focus({ preventScroll: true }); } catch (_) {}
+                }
+            }, 150);
+        }
+
+        function initTheme() {
+            if (localStorage.getItem(THEME_KEY) === 'dark') {
+                document.documentElement.classList.add('dark');
+            }
+        }
+
+        function toggleTheme() {
+            const dark = document.documentElement.classList.toggle('dark');
+            localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+            renderHubBody();
+            if (state.hubTab === 'curve') drawCurve(false);
+        }
+
+        /* ---------------- Views: Home, Create, Revise ---------------- */
+        function setView(view, stackId = null) {
+            state.view = view;
+            if (view === 'revise') {
+                if (stackId) startRevise(stackId);
+                else state.revisingStackId = null;
+            }
+            renderView();
+        }
+
+        function renderView() {
+            const container = document.getElementById('main-view');
+            if (state.view === 'home') container.innerHTML = homeTemplate();
+            else if (state.view === 'create') container.innerHTML = createTemplate();
+            else if (state.view === 'revise') {
+                container.innerHTML = state.revisingStackId ? reviseSessionTemplate() : revisePickerTemplate();
+            }
+            paintIcons();
+            mountHomeScene();
+        }
+
+        function homeTemplate() {
+            return `
+                <div id="home-stage" class="relative flex-1 flex flex-col justify-center items-center gap-5 animate-glide-in w-full">
+                    <canvas id="home-scene" class="absolute inset-0 w-full h-full pointer-events-none select-none" aria-hidden="true"></canvas>
+                    <div id="home-actions" class="relative z-10 w-full max-w-5xl mx-auto grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 md:gap-6 animate-float-gentle">
+                        <button
+                            type="button"
+                            onclick="setView('create')"
+                            class="fly-sheen w-full py-6 sm:py-8 lg:py-10 rounded-[1.75rem] bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-base sm:text-lg tracking-[0.14em] sm:tracking-[0.22em] border border-slate-800/60 dark:border-white fly-card fly-card-hover hover:-translate-y-1 active:scale-[0.985] transition-all duration-300"
+                        >
+                            CREATE
+                        </button>
+                        <button
+                            type="button"
+                            onclick="setView('revise')"
+                            class="fly-sheen w-full py-6 sm:py-8 lg:py-10 rounded-[1.75rem] bg-white/85 dark:bg-white/[0.05] backdrop-blur-md text-slate-900 dark:text-white border border-slate-200/90 dark:border-white/[0.1] font-display font-bold text-base sm:text-lg tracking-[0.14em] sm:tracking-[0.22em] fly-card fly-card-hover hover:-translate-y-1 active:scale-[0.985] transition-all duration-300"
+                        >
+                            REVISE
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        /* ---------------- Home ambience (decorative only) ---------------- */
+        let stopHomeScene = null;
+
+        function mountHomeScene() {
+            if (stopHomeScene) {
+                stopHomeScene();
+                stopHomeScene = null;
+            }
+            const stage = document.getElementById('home-stage');
+            const canvas = document.getElementById('home-scene');
+            const actions = document.getElementById('home-actions');
+            const ctx = canvas && canvas.getContext('2d');
+            if (!stage || !actions || !ctx) return;
+
+            const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+            const born = performance.now();
+            let raf = null;
+            let W = 0, H = 0, top = 0, bottom = 0;
+            let inkTone = '71, 85, 105';
+
+            const motes = Array.from({ length: 22 }, (_, i) => ({
+                x: (i * 0.618034) % 1,
+                y: (i * 0.414214 + 0.13) % 1,
+                r: 0.6 + (i % 3) * 0.35,
+                speed: 0.004 + (i % 5) * 0.0012,
+                phase: i * 1.7
+            }));
+
+            function measure() {
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                W = stage.clientWidth;
+                H = stage.clientHeight;
+                top = actions.offsetTop;
+                bottom = top + actions.offsetHeight;
+                canvas.width = Math.max(1, Math.round(W * dpr));
+                canvas.height = Math.max(1, Math.round(H * dpr));
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            }
+
+            const clamp01 = v => Math.max(0, Math.min(1, v));
+            const ease = v => 1 - Math.pow(1 - clamp01(v), 3);
+
+            /* Stroke a curve y = fn(u), u in [from, to], fading out at both screen edges */
+            function trace(fn, from, to, rgb, alpha, width) {
+                if (to <= from) return;
+                const grad = ctx.createLinearGradient(0, 0, W, 0);
+                grad.addColorStop(0, `rgba(${rgb}, 0)`);
+                grad.addColorStop(0.18, `rgba(${rgb}, ${alpha})`);
+                grad.addColorStop(0.82, `rgba(${rgb}, ${alpha})`);
+                grad.addColorStop(1, `rgba(${rgb}, 0)`);
+                ctx.strokeStyle = grad;
+                ctx.lineWidth = width;
+                ctx.beginPath();
+                const steps = Math.max(2, Math.ceil((to - from) * 180));
+                for (let i = 0; i <= steps; i++) {
+                    const u = from + (to - from) * (i / steps);
+                    if (i === 0) ctx.moveTo(u * W, fn(u));
+                    else ctx.lineTo(u * W, fn(u));
+                }
+                ctx.stroke();
+            }
+
+            function dot(x, y, r, rgb, alpha) {
+                ctx.fillStyle = `rgba(${rgb}, ${alpha})`;
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            function smoothstep(v) {
+                const x = clamp01(v);
+                return x * x * (3 - 2 * x);
+            }
+
+            /* A soft point of light with a short tail, gliding along a curve */
+            function glide(fn, u, rgb, strength, floor = 0) {
+                const fade = Math.sin(Math.PI * clamp01(u)) * strength;
+                for (let i = 0; i < 6; i++) {
+                    trace(fn, Math.max(floor, u - 0.13 + i * 0.0217), u - 0.13 + (i + 1) * 0.0217, rgb, fade * (i + 1) / 8, 1.4);
+                }
+                const x = u * W;
+                const y = fn(u);
+                const halo = ctx.createRadialGradient(x, y, 0, x, y, 12);
+                halo.addColorStop(0, `rgba(${rgb}, ${fade * 0.35})`);
+                halo.addColorStop(1, `rgba(${rgb}, 0)`);
+                ctx.fillStyle = halo;
+                ctx.fillRect(x - 12, y - 12, 24, 24);
+                dot(x, y, 1.7, rgb, fade);
+            }
+
+            /* One sheet of paper as an elastic plate. It can only lift off the desk.
+               Flight is the gap: the shadow detaches, the crown thins, light comes through. */
+            const PC = 48;
+            const PR = 14;
+            const pN = PC * PR;
+            const pZ = new Float32Array(pN);
+            const pV = new Float32Array(pN);
+            const pXY = new Float32Array(pN * 2);
+            let pPrimed = false;
+            let pLast = 0;
+
+            function stepPlate(dt, time) {
+                const gust = (time * 0.045 + 0.36) % 1.2;
+                const gustB = (time * 0.028 + 0.74) % 1.25;
+                const breathe = 0.82 + 0.18 * Math.sin(time * 0.5);
+                for (let r = 0; r < PR; r++) {
+                    const vrow = r / (PR - 1);
+                    const row = r * PC;
+                    for (let c = 0; c < PC; c++) {
+                        const i = row + c;
+                        const u = c / (PC - 1);
+                        const hold = u < 0.045 ? 1 : u < 0.14 ? (0.14 - u) / 0.095 : 0;
+                        const cL = c > 0 ? c - 1 : 0;
+                        const cR = c + 1 < PC ? c + 1 : PC - 1;
+                        const cLL = c > 1 ? c - 2 : 0;
+                        const cRR = c + 2 < PC ? c + 2 : PC - 1;
+                        const rU = r > 0 ? r - 1 : 0;
+                        const rD = r + 1 < PR ? r + 1 : PR - 1;
+                        const z = pZ[i];
+                        const zl = pZ[row + cL];
+                        const zr = pZ[row + cR];
+                        const zu = pZ[rU * PC + c];
+                        const zd = pZ[rD * PC + c];
+                        const lap = (zl + zr + zu + zd) * 0.25 - z;
+                        const bend = pZ[row + cLL] - 4 * zl + 6 * z - 4 * zr + pZ[row + cRR];
+                        const du = u - gust;
+                        const dub = u - gustB;
+                        const cell = Math.exp(-(du * du) / 0.022);
+                        const cellB = Math.exp(-(dub * dub) / 0.013);
+                        const freedom = Math.pow(u, 0.75) * (0.28 + 0.72 * vrow * vrow);
+                        const rest = Math.pow(u, 1.35) * vrow * 0.14;
+                        const press = (cell * 1.55 * breathe + cellB * 0.9) * freedom;
+                        const flutter = Math.sin(time * 6.8 + c * 0.77 + r * 0.41)
+                            * Math.sin(time * 4.3 + c * 0.23 + r * 1.7)
+                            * 0.03 * freedom * (0.15 + Math.max(0, z - 0.05));
+                        let acc = (rest + press - z) * 3.6 + lap * 14 - bend * 1.15 + flutter;
+                        acc *= 1 - hold;
+                        pV[i] = (pV[i] + acc * dt) * Math.exp(-(3.8 + hold * 6) * dt);
+                        if (hold > 0.98) pV[i] = 0;
+                    }
+                }
+                for (let i = 0; i < pN; i++) {
+                    pZ[i] += pV[i] * dt;
+                    if (pZ[i] < 0) {
+                        pZ[i] = 0;
+                        if (pV[i] < 0) pV[i] *= -0.12;
+                    } else if (pZ[i] > 1.35) {
+                        pZ[i] = 1.35;
+                        pV[i] *= 0.25;
+                    }
+                }
+            }
+
+            function advancePlate(now, moving) {
+                const time = moving ? (now - born) / 1000 : 2.4;
+                if (!pPrimed) {
+                    for (let k = 0; k < 120; k++) stepPlate(1 / 48, time);
+                    pPrimed = true;
+                    pLast = now;
+                    return;
+                }
+                if (!moving) return;
+                const dt = Math.min(0.033, Math.max(0.001, (now - pLast) / 1000));
+                pLast = now;
+                stepPlate(dt * 0.5, time);
+                stepPlate(dt * 0.5, time);
+            }
+
+            function drawLower(now, intro, dark, moving) {
+                const room = H - bottom;
+                if (room < 72) return;
+                advancePlate(now, moving);
+                if (intro < 0.02) return;
+                const time = moving ? (now - born) / 1000 : 2.4;
+                const y0 = bottom + room * 0.2;
+                const y1 = H - Math.max(6, room * 0.035);
+                const span = Math.max(24, y1 - y0);
+                const liftAmp = Math.min(room * 0.36, Math.max(16, y0 - bottom - 12));
+
+                for (let r = 0; r < PR; r++) {
+                    const v = r / (PR - 1);
+                    const depth = v * v;
+                    const row = r * PC;
+                    for (let c = 0; c < PC; c++) {
+                        const u = c / (PC - 1);
+                        const z = pZ[row + c];
+                        const squeeze = 0.055 * (1 - depth);
+                        let x = W * (squeeze + u * (1 - squeeze * 2));
+                        x += (u - 0.5) * z * 16 * (0.3 + depth);
+                        const y = y0 + span * (0.04 + 0.96 * depth) - z * liftAmp * (0.18 + 0.82 * v);
+                        const o = (row + c) * 2;
+                        pXY[o] = x;
+                        pXY[o + 1] = y;
+                    }
+                }
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(0, bottom + 1, W, Math.max(1, H - bottom - 1));
+                ctx.clip();
+                ctx.lineJoin = 'round';
+                ctx.lineCap = 'round';
+
+                for (let r = 0; r < PR - 1; r += 1) {
+                    const v = r / (PR - 1);
+                    for (let c = 0; c < PC - 1; c += 1) {
+                        const i00 = r * PC + c;
+                        const zc = (pZ[i00] + pZ[i00 + 1] + pZ[i00 + PC] + pZ[i00 + PC + 1]) * 0.25;
+                        if (zc < 0.02) continue;
+                        const u = (c + 0.5) / PC;
+                        const ex = Math.sin(Math.PI * u);
+                        if (ex < 0.08) continue;
+                        const o = i00 * 2;
+                        const o2 = (i00 + PC) * 2;
+                        const drop = 6 + zc * (10 + span * 0.09);
+                        const shear = (u - 0.5) * zc * 16;
+                        ctx.beginPath();
+                        ctx.moveTo(pXY[o] + shear, pXY[o + 1] + drop);
+                        ctx.lineTo(pXY[o + 2] + shear, pXY[o + 3] + drop);
+                        ctx.lineTo(pXY[o2 + 2] + shear, pXY[o2 + 3] + drop);
+                        ctx.lineTo(pXY[o2] + shear, pXY[o2 + 1] + drop);
+                        ctx.closePath();
+                        const a = (dark ? 0.16 : 0.09) * clamp01((zc - 0.05) / 0.35) * ex * (0.4 + 0.6 * v) * intro;
+                        ctx.fillStyle = `rgba(15, 23, 42, ${a})`;
+                        ctx.fill();
+                    }
+                }
+
+                for (let r = 0; r < PR - 1; r++) {
+                    const v = r / (PR - 1);
+                    for (let c = 0; c < PC - 1; c++) {
+                        const i00 = r * PC + c;
+                        const z00 = pZ[i00];
+                        const z10 = pZ[i00 + 1];
+                        const z01 = pZ[i00 + PC];
+                        const z11 = pZ[i00 + PC + 1];
+                        const zc = (z00 + z10 + z01 + z11) * 0.25;
+                        const dzdx = (z10 + z11 - z00 - z01) * 0.5;
+                        const dzdy = (z01 + z11 - z00 - z10) * 0.5;
+                        const light = clamp01(0.46 + dzdx * 1.2 + dzdy * 0.22 + (zc - 0.22) * 0.18);
+                        const slope = Math.min(1, Math.abs(dzdx) * 5 + Math.abs(dzdy) * 2.2);
+                        const presence = Math.min(1, clamp01((zc - 0.05) / 0.2) * 0.8 + slope * 0.65);
+                        const u = (c + 0.5) / PC;
+                        const ex = Math.sin(Math.PI * u);
+                        const ey = smoothstep((r + 0.5) / 2.2);
+                        const edge = ex * (0.45 + 0.55 * ey) * presence;
+                        if (edge < 0.04) continue;
+                        const n = Math.sin(c * 12.9898 + r * 78.233) * 43758.5453;
+                        const tooth = 0.84 + (n - Math.floor(n)) * 0.26;
+                        const aerial = 0.4 + 0.6 * v;
+                        const sweep = Math.exp(-Math.pow((u - ((time * 0.055 + 0.15) % 1.4 - 0.2)) / 0.15, 2));
+                        const spec = Math.pow(light, 4) * (0.3 + 0.7 * sweep);
+                        const o = i00 * 2;
+                        const o2 = (i00 + PC) * 2;
+                        let alpha;
+                        if (dark) alpha = (0.05 + light * 0.2 + spec * 0.16) * edge * aerial * tooth * intro;
+                        else alpha = (0.02 + (1 - light) * 0.22) * edge * aerial * tooth * intro;
+                        if (alpha < 0.012) continue;
+                        ctx.beginPath();
+                        ctx.moveTo(pXY[o], pXY[o + 1]);
+                        ctx.lineTo(pXY[o + 2], pXY[o + 3]);
+                        ctx.lineTo(pXY[o2 + 2], pXY[o2 + 3]);
+                        ctx.lineTo(pXY[o2], pXY[o2 + 1]);
+                        ctx.closePath();
+                        if (dark) {
+                            const gch = Math.round(170 + light * 80);
+                            ctx.fillStyle = `rgba(${gch}, ${Math.min(255, gch + 6)}, ${Math.min(255, gch + 18)}, ${alpha})`;
+                        } else {
+                            const s = Math.round(42 + (1 - light) * 36);
+                            ctx.fillStyle = `rgba(${s}, ${s + 8}, ${s + 20}, ${alpha})`;
+                        }
+                        ctx.fill();
+                    }
+                }
+
+                let best = 0.14;
+                let bi = -1;
+                for (let i = 0; i < pN; i++) {
+                    if (pZ[i] > best) {
+                        best = pZ[i];
+                        bi = i;
+                    }
+                }
+                if (bi >= 0) {
+                    const x = pXY[bi * 2];
+                    const y = pXY[bi * 2 + 1];
+                    const rad = 42 + best * Math.min(100, span * 0.5);
+                    const g = ctx.createRadialGradient(x, y + rad * 0.4, rad * 0.05, x, y + rad * 0.55, rad);
+                    const a = Math.min(0.2, 0.04 + best * 0.12) * intro;
+                    if (dark) {
+                        ctx.globalCompositeOperation = 'lighter';
+                        g.addColorStop(0, `rgba(232, 236, 242, ${a})`);
+                        g.addColorStop(0.5, `rgba(148, 163, 184, ${a * 0.28})`);
+                        g.addColorStop(1, `rgba(148, 163, 184, 0)`);
+                    } else {
+                        g.addColorStop(0, `rgba(255, 252, 248, ${a * 0.45})`);
+                        g.addColorStop(0.42, `rgba(120, 132, 150, ${a * 0.16})`);
+                        g.addColorStop(1, `rgba(120, 132, 150, 0)`);
+                    }
+                    ctx.fillStyle = g;
+                    ctx.fillRect(x - rad, y - rad * 0.15, rad * 2, rad * 1.7);
+                    ctx.globalCompositeOperation = 'source-over';
+                }
+
+                ctx.restore();
+            }
+
+            function draw(now) {
+                const moving = !still.matches;
+                const t = moving ? (now - born) / 1000 : 0;
+                const intro = moving ? ease(t / 2.4) : 1;
+                const dark = document.documentElement.classList.contains('dark');
+                const ink = dark ? '203, 213, 225' : '71, 85, 105';
+                inkTone = ink;
+                ctx.clearRect(0, 0, W, H);
+                ctx.lineCap = 'round';
+
+                /* Breathing light behind the two actions */
+                const breath = 0.5 + 0.5 * Math.sin(t * 0.55);
+                const cy = (top + bottom) / 2;
+                ctx.save();
+                ctx.translate(W / 2, cy);
+                ctx.scale(1, 0.55);
+                const reach = Math.max(1, Math.min(W * 0.5, 560));
+                const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
+                glow.addColorStop(0, `rgba(148, 163, 184, ${(dark ? 0.09 : 0.11) + breath * 0.05})`);
+                glow.addColorStop(1, 'rgba(148, 163, 184, 0)');
+                ctx.fillStyle = glow;
+                ctx.fillRect(-reach, -reach, reach * 2, reach * 2);
+                ctx.restore();
+
+                /* Drifting motes */
+                for (const m of motes) {
+                    const y = (((m.y - t * m.speed) % 1) + 1) % 1;
+                    const x = m.x * W + Math.sin(t * 0.18 + m.phase) * 8;
+                    const twinkle = 0.55 + 0.45 * Math.sin(t * 0.7 + m.phase);
+                    dot(x, y * H, m.r, ink, (dark ? 0.3 : 0.22) * twinkle * Math.sin(Math.PI * y) * intro);
+                }
+
+                /* Upper space: two quiet flight paths */
+                if (top > 64) {
+                    const rise = Math.min(top * 0.34, 90);
+                    const base = top * 0.66;
+                    const high = u => base - Math.sin(Math.PI * u) * rise + (u - 0.5) * rise * 0.5;
+                    const low = u => base + 16 - Math.sin(Math.PI * u) * rise * 0.6 - (u - 0.5) * rise * 0.35;
+                    trace(high, 0, intro, ink, dark ? 0.2 : 0.18, 1);
+                    ctx.setLineDash([2, 7]);
+                    trace(low, 0, intro, ink, dark ? 0.16 : 0.15, 1);
+                    ctx.setLineDash([]);
+                    if (moving && t > 2) glide(high, ((t - 2) % 13) / 13, ink, 0.75);
+                }
+
+                /* Lower space: a sheet lifting off the desk. Not a path, not a plane. */
+                drawLower(now, intro, dark, moving);
+            }
+
+            function loop(now) {
+                raf = requestAnimationFrame(loop);
+                /* Rest while the hub covers the page */
+                if (!document.getElementById('hub-overlay').classList.contains('hidden')) return;
+                draw(now);
+            }
+
+            function refresh() {
+                measure();
+                draw(performance.now());
+            }
+
+            function sync() {
+                cancelAnimationFrame(raf);
+                raf = null;
+                refresh();
+                if (!still.matches) raf = requestAnimationFrame(loop);
+            }
+
+            const observer = window.ResizeObserver ? new ResizeObserver(refresh) : null;
+            if (observer) observer.observe(stage);
+            if (still.addEventListener) still.addEventListener('change', sync);
+            sync();
+
+            stopHomeScene = () => {
+                cancelAnimationFrame(raf);
+                if (observer) observer.disconnect();
+                if (still.removeEventListener) still.removeEventListener('change', sync);
+            };
+        }
+
+        function createTemplate() {
+            return `
+                <div class="flex-1 flex flex-col animate-glide-in w-full max-w-4xl mx-auto">
+                    <button type="button" onclick="setView('home')" class="self-start inline-flex items-center gap-1.5 min-h-[44px] -mt-3 mb-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
+                        <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> back
+                    </button>
+
+                    <div id="create-card-box" class="flex flex-col gap-5 md:grid md:grid-cols-2 bg-white/90 dark:bg-white/[0.04] backdrop-blur-md rounded-[1.75rem] p-6 sm:p-8 border border-slate-200/80 dark:border-white/[0.08] fly-card">
+                        <div class="space-y-2 min-w-0">
+                            <label for="card-q" class="block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">question</label>
+                            <textarea
+                                id="card-q"
+                                rows="4"
+                                placeholder="front of card..."
+                                class="w-full bg-slate-50/80 dark:bg-black/20 border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3.5 text-sm leading-relaxed focus:outline-none focus:border-slate-400 dark:focus:border-white/30 transition-colors resize-none md:min-h-[12rem]"
+                            ></textarea>
+                        </div>
+
+                        <div class="space-y-2 min-w-0">
+                            <label for="card-a" class="block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">answer</label>
+                            <textarea
+                                id="card-a"
+                                rows="4"
+                                placeholder="back of card..."
+                                class="w-full bg-slate-50/80 dark:bg-black/20 border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3.5 text-sm leading-relaxed focus:outline-none focus:border-slate-400 dark:focus:border-white/30 transition-colors resize-none md:min-h-[12rem]"
+                            ></textarea>
+                        </div>
+
+                        <button
+                            type="button"
+                            onclick="openSaveStackDialog()"
+                            class="fly-sheen w-full md:col-span-2 py-4 rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-sm tracking-[0.18em] fly-card hover:-translate-y-0.5 active:scale-[0.985] transition-all"
+                        >
+                            SAVE
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function openSaveStackDialog() {
+            const q = document.getElementById('card-q')?.value.trim() || '';
+            const a = document.getElementById('card-a')?.value.trim() || '';
+            if (!q || !a) {
+                toast('enter both question and answer', 'alert-circle');
+                return;
+            }
+
+            const existing = state.stacks.map(s => {
+                const id = safeId(s.id);
+                if (!id) return '';
+                return `
+                <button type="button" onclick="saveCardToStack('${id}')" class="w-full min-h-[44px] px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200/70 dark:border-slate-700 text-sm font-medium flex items-center justify-between gap-3 text-left transition-colors">
+                    <span class="min-w-0 break-words">${esc(s.name)}</span>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 flex-shrink-0"></i>
+                </button>
+            `;
+            }).join('');
+
+            openDialog(`
+                <div class="space-y-4">
+                    <div class="flex items-center justify-between gap-3">
+                        <h3 class="font-display font-bold text-sm lowercase">select stack</h3>
+                        <button type="button" onclick="closeDialog()" aria-label="Close dialog" class="w-11 h-11 -my-2 -mr-2 flex-shrink-0 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+                    </div>
+                    <div class="space-y-2 max-h-44 overflow-y-auto no-scrollbar">${existing}</div>
+                    <div class="pt-3 border-t border-slate-100 dark:border-slate-700 space-y-2">
+                        <input id="new-stack-name" type="text" placeholder="new subject stack..." class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
+                        <button type="button" onclick="createStackAndSave()" class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">create & save</button>
+                    </div>
+                </div>
+            `);
+        }
+
+        function createStackAndSave() {
+            const name = document.getElementById('new-stack-name')?.value.trim().toLowerCase() || '';
+            if (!name) {
+                toast('enter a stack name', 'alert-circle');
+                return;
+            }
+            const stack = { id: newId('stk_'), name, createdAt: todayISO() };
+            markTouched(stack);
+            state.stacks.push(stack);
+            saveCardToStack(stack.id);
+        }
+
+        function saveCardToStack(stackId) {
+            const q = document.getElementById('card-q')?.value.trim() || '';
+            const a = document.getElementById('card-a')?.value.trim() || '';
+            if (!q || !a) return;
+
+            const card = {
+                id: newId('crd_'),
+                stackId,
+                question: q,
+                answer: a,
+                creationDate: todayISO(),
+                completedMilestones: [],
+                history: []
+            };
+            markTouched(card);
+            state.cards.unshift(card);
+            saveData();
+            closeDialog();
+
+            const box = document.getElementById('create-card-box');
+            if (box) box.classList.add('animate-fly-away');
+            setTimeout(() => {
+                toast('saved');
+                renderView();
+            }, 300);
+        }
+
+        function revisePickerTemplate() {
+            const rows = state.stacks.map(stk => {
+                const id = safeId(stk.id);
+                if (!id) return '';
+                const dueCount = state.cards.filter(c => c.stackId === stk.id && ['due', 'overdue'].includes(evaluateCard(c).status)).length;
+                return `
+                    <button type="button" onclick="setView('revise', '${id}')" class="w-full min-w-0 bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 fly-card flex items-center justify-between gap-3 text-left hover:-translate-y-0.5 transition-all">
+                        <span class="font-display font-semibold text-sm min-w-0 break-words">${esc(stk.name)}</span>
+                        <span class="text-xs flex-shrink-0 ${dueCount > 0 ? 'font-bold text-slate-900 dark:text-white' : 'text-slate-400'}">${dueCount} due</span>
+                    </button>
+                `;
+            }).join('');
+
+            return `
+                <div class="flex-1 flex flex-col animate-glide-in w-full max-w-5xl mx-auto">
+                    <button type="button" onclick="setView('home')" class="self-start inline-flex items-center gap-1.5 min-h-[44px] -mt-3 mb-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
+                        <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> back
+                    </button>
+                    <h2 class="font-display font-bold text-base lowercase mb-4">choose stack</h2>
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">${rows || '<p class="text-xs text-slate-400">no stacks yet</p>'}</div>
+                </div>
+            `;
+        }
+
+        function startRevise(stackId) {
+            state.revisingStackId = stackId;
+            state.reviseQueue = state.cards
+                .filter(c => c.stackId === stackId && ['due', 'overdue'].includes(evaluateCard(c).status))
+                .sort((a, b) => {
+                    const ea = evaluateCard(a);
+                    const eb = evaluateCard(b);
+                    if (ea.status === 'overdue' && eb.status !== 'overdue') return -1;
+                    if (ea.status !== 'overdue' && eb.status === 'overdue') return 1;
+                    return (ea.actionableMilestone || 0) - (eb.actionableMilestone || 0);
+                });
+            state.reviseIndex = 0;
+            state.flipped = false;
+        }
+
+        function reviseSessionTemplate() {
+            if (state.reviseIndex >= state.reviseQueue.length) {
+                return `
+                    <div class="flex-1 flex flex-col justify-center items-center text-center gap-4 animate-glide-in w-full">
+                        <div class="w-12 h-12 rounded-full bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center">
+                            <i data-lucide="check" class="w-5 h-5"></i>
+                        </div>
+                        <p class="font-display font-bold text-base lowercase">session complete</p>
+                        <button type="button" onclick="setView('home')" class="min-h-[44px] min-w-[120px] px-7 py-3 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">done</button>
+                    </div>
+                `;
+            }
+
+            const card = state.reviseQueue[state.reviseIndex];
+            const ev = evaluateCard(card);
+            const left = state.reviseQueue.length - state.reviseIndex;
+
+            return `
+                <div class="revise-layout flex-1 flex flex-col w-full max-w-4xl mx-auto min-h-0">
+                    <div class="revise-topbar flex items-center justify-between gap-3 text-xs text-slate-400 mb-5">
+                        <button type="button" onclick="setView('revise')" class="inline-flex items-center justify-center gap-1 min-h-[44px] -my-3 px-1 hover:text-slate-900 dark:hover:text-white">
+                            <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> stacks
+                        </button>
+                        <span class="flex-shrink-0">${left} left · ${ev.countdown}</span>
+                    </div>
+
+                    <div id="revise-card" role="button" tabindex="0" aria-label="Flashcard: ${esc(card.question)}" onclick="toggleFlip()" class="revise-card perspective-1200 w-full h-80 my-auto cursor-pointer animate-glide-in rounded-3xl">
+                        <div id="revise-card-inner" class="relative w-full h-full transform-style-3d ${state.flipped ? 'rotate-y-180' : ''}">
+                            <div class="revise-face absolute inset-0 backface-hidden overflow-hidden bg-white dark:bg-slate-800 rounded-3xl p-7 border border-slate-200/80 dark:border-slate-700/80 fly-card flex flex-col justify-between gap-3">
+                                <span class="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400 flex-shrink-0">question</span>
+                                <p class="font-display font-semibold text-xl text-center leading-snug my-auto min-h-0 overflow-y-auto break-words w-full no-scrollbar">${esc(card.question)}</p>
+                                <span class="text-[11px] text-slate-400 text-center flex-shrink-0">tap to flip</span>
+                            </div>
+                            <div class="revise-face absolute inset-0 backface-hidden rotate-y-180 overflow-hidden bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-3xl p-7 fly-card flex flex-col justify-between gap-3">
+                                <span class="text-[10px] font-semibold uppercase tracking-[0.2em] opacity-60 flex-shrink-0">answer</span>
+                                <p class="text-base text-center leading-relaxed my-auto min-h-0 overflow-y-auto break-words w-full no-scrollbar">${esc(card.answer)}</p>
+                                <span class="text-[11px] opacity-60 text-center flex-shrink-0">tap to flip</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button
+                        type="button"
+                        onclick="markRevised()"
+                        class="revise-mark-btn mt-6 w-full py-4 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-display font-bold text-sm tracking-[0.14em] fly-card hover:-translate-y-0.5 active:scale-[0.99] transition-all"
+                    >
+                        MARK REVISED
+                    </button>
+                </div>
+            `;
+        }
+
+        function toggleFlip() {
+            state.flipped = !state.flipped;
+            const inner = document.getElementById('revise-card-inner');
+            if (inner) inner.classList.toggle('rotate-y-180', state.flipped);
+        }
+
+        function markRevised() {
+            const card = state.reviseQueue[state.reviseIndex];
+            if (!card) return;
+            const ev = evaluateCard(card);
+            const milestone = ev.actionableMilestone;
+
+            const el = document.getElementById('revise-card');
+            if (el) el.classList.add('animate-fly-away');
+
+            setTimeout(() => {
+                if (milestone !== null && !card.completedMilestones.includes(milestone)) {
+                    card.completedMilestones.push(milestone);
+                    card.history.push({ milestone, completedAt: todayISO() });
+                }
+                markTouched(card);
+                saveData();
+
+                const updated = evaluateCard(card);
+                if (updated.status !== 'due' && updated.status !== 'overdue') {
+                    state.reviseIndex += 1;
+                }
+                state.flipped = false;
+                toast('revised');
+                renderView();
+            }, 290);
+        }
+
+        /* ---------------- fly hub Drawer ---------------- */
+        let lastHubTrigger = null;
+
+        function openHub(tab = 'library') {
+            clearTimeout(hubCloseTimer);
+            state.hubTab = tab;
+            state.selectedStackId = null;
+            const overlay = document.getElementById('hub-overlay');
+            const sheet = document.getElementById('hub-sheet');
+            lastHubTrigger = document.activeElement;
+            overlay.classList.remove('hidden');
+            overlay.classList.add('flex');
+            requestAnimationFrame(() => {
+                sheet.classList.remove('translate-y-5', 'opacity-0');
+                sheet.classList.add('translate-y-0', 'opacity-100');
+            });
+            switchHubTab(tab);
+        }
+
+        function closeHub() {
+            clearTimeout(hubCloseTimer);
+            if (state.curveRaf) {
+                cancelAnimationFrame(state.curveRaf);
+                state.curveRaf = null;
+            }
+            const overlay = document.getElementById('hub-overlay');
+            const sheet = document.getElementById('hub-sheet');
+            sheet.classList.remove('translate-y-0', 'opacity-100');
+            sheet.classList.add('translate-y-5', 'opacity-0');
+            hubCloseTimer = setTimeout(() => {
+                overlay.classList.add('hidden');
+                overlay.classList.remove('flex');
+                renderView();
+                if (lastHubTrigger && document.contains(lastHubTrigger)) {
+                    try { lastHubTrigger.focus({ preventScroll: true }); } catch (_) {}
+                }
+            }, 200);
+        }
+
+        function switchHubTab(tab) {
+            if (state.curveRaf) {
+                cancelAnimationFrame(state.curveRaf);
+                state.curveRaf = null;
+            }
+            state.hubTab = tab;
+            if (tab !== 'library') state.selectedStackId = null;
+
+            document.querySelectorAll('.hub-tab').forEach(btn => {
+                const active = btn.getAttribute('data-hub-tab') === tab;
+                btn.setAttribute('aria-selected', active ? 'true' : 'false');
+                btn.className = active
+                    ? 'hub-tab text-xs font-semibold py-2 px-2 sm:px-4 rounded-xl lowercase transition-colors bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                    : 'hub-tab text-xs font-medium py-2 px-2 sm:px-4 rounded-xl lowercase transition-colors text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800';
+            });
+
+            renderHubBody();
+            resetHubScroll();
+        }
+
+        function resetHubScroll() {
+            const body = document.getElementById('hub-body');
+            if (body) body.scrollTop = 0;
+        }
+
+        function renderHubBody() {
+            const body = document.getElementById('hub-body');
+            if (!body) return;
+
+            if (state.hubTab === 'library') {
+                body.innerHTML = state.selectedStackId ? hubStackDetailHTML(state.selectedStackId) : hubStacksHTML();
+            } else if (state.hubTab === 'progress') {
+                body.innerHTML = hubProgressHTML();
+            } else if (state.hubTab === 'curve') {
+                body.innerHTML = hubCurveHTML();
+                setTimeout(() => drawCurve(true), 40);
+            } else if (state.hubTab === 'account') {
+                body.innerHTML = hubAccountHTML();
+            } else {
+                body.innerHTML = hubSettingsHTML();
+            }
+            paintIcons();
+        }
+
+        function hubStacksHTML() {
+            if (!state.stacks.length) {
+                return '<p class="text-xs text-slate-400 text-center py-10 lowercase">no stacks</p>';
+            }
+            return `
+                <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3">
+                    ${state.stacks.map(stk => {
+                        const cards = state.cards.filter(c => c.stackId === stk.id);
+                        const overdue = cards.filter(c => evaluateCard(c).status === 'overdue').length;
+                        const due = cards.filter(c => evaluateCard(c).status === 'due').length;
+                        let meta = `${cards.length}`;
+                        if (overdue > 0) meta = `${overdue} overdue`;
+                        else if (due > 0) meta = `${due} due`;
+
+                        return `
+                            <div class="w-full min-w-0 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 flex items-center hover:border-slate-400 transition-colors">
+                                <button type="button" onclick="state.selectedStackId='${safeId(stk.id)}'; renderHubBody(); resetHubScroll();" class="flex-1 self-stretch min-w-0 rounded-2xl p-4 pr-1 flex items-center justify-between gap-3 text-left">
+                                    <span class="font-display font-semibold text-sm min-w-0 break-words">${esc(stk.name)}</span>
+                                    <span class="text-xs text-slate-500 flex items-center gap-1.5 flex-shrink-0">
+                                        <span>${meta}</span>
+                                        <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+                                    </span>
+                                </button>
+                                <button type="button" onclick="openDeleteStackDialog('${safeId(stk.id)}')" aria-label="Delete subject ${esc(stk.name)}" title="Delete subject" class="w-11 h-11 mr-1 flex-shrink-0 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            `;
+        }
+
+        function hubStackDetailHTML(stackId) {
+            const stk = state.stacks.find(s => s.id === stackId);
+            const cards = state.cards.filter(c => c.stackId === stackId);
+            return `
+                <div class="space-y-3">
+                    <button type="button" onclick="state.selectedStackId=null; renderHubBody(); resetHubScroll();" class="inline-flex items-center gap-1.5 min-h-[44px] text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
+                        <i data-lucide="arrow-left" class="w-3.5 h-3.5 flex-shrink-0"></i> <span class="break-words text-left">${esc(stk ? stk.name : 'library')}</span>
+                    </button>
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    ${cards.map(card => {
+                        const ev = evaluateCard(card);
+                        const color = ev.status === 'overdue'
+                            ? 'text-red-500'
+                            : (ev.status === 'due' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400');
+
+                        return `
+                            <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] space-y-2 shadow-sm min-w-0">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-xs font-medium ${color}">${ev.countdown}</span>
+                                    <div class="flex items-center gap-1 flex-shrink-0 -my-3 -mr-2">
+                                        <button type="button" onclick="openEditDialog('${safeId(card.id)}')" aria-label="Edit card" class="w-11 h-11 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
+                                        <button type="button" onclick="deleteCard('${safeId(card.id)}')" aria-label="Delete card" class="w-11 h-11 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                                    </div>
+                                </div>
+                                <p class="text-sm font-medium break-words">${esc(card.question)}</p>
+                                <p class="text-xs text-slate-500 dark:text-slate-400 break-words">${esc(card.answer)}</p>
+                            </div>
+                        `;
+                    }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function openEditDialog(cardId) {
+            const card = state.cards.find(c => c.id === cardId);
+            if (!card) return;
+            openDialog(`
+                <div class="space-y-3">
+                    <h3 class="font-display font-bold text-sm lowercase">edit card</h3>
+                    <textarea id="edit-q" rows="3" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm">${esc(card.question)}</textarea>
+                    <textarea id="edit-a" rows="3" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm">${esc(card.answer)}</textarea>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" onclick="closeDialog()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs bg-slate-100 dark:bg-slate-700 lowercase">cancel</button>
+                        <button type="button" onclick="saveEdit('${safeId(card.id)}')" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white dark:bg-white dark:text-slate-900 lowercase">save</button>
+                    </div>
+                </div>
+            `);
+        }
+
+        function saveEdit(cardId) {
+            const card = state.cards.find(c => c.id === cardId);
+            if (!card) return;
+            const q = document.getElementById('edit-q')?.value.trim() || '';
+            const a = document.getElementById('edit-a')?.value.trim() || '';
+            if (!q || !a) return;
+            card.question = q;
+            card.answer = a;
+            markTouched(card);
+            saveData();
+            closeDialog();
+            renderHubBody();
+            toast('updated');
+        }
+
+        function deleteCard(cardId) {
+            markTouched();
+            state.deletedCardIds.push({ id: cardId, at: new Date().toISOString() });
+            state.cards = state.cards.filter(c => c.id !== cardId);
+            saveData();
+            renderHubBody();
+            toast('deleted', 'trash-2');
+        }
+
+        function openDeleteStackDialog(stackId) {
+            const stk = state.stacks.find(s => s.id === stackId);
+            if (!stk) return;
+            const count = state.cards.filter(c => c.stackId === stackId).length;
+            const detail = count === 0
+                ? 'It has no cards.'
+                : `Its ${count} ${count === 1 ? 'card' : 'cards'} and review history will be deleted too.`;
+            openDialog(`
+                <div class="space-y-5">
+                    <div class="space-y-2">
+                        <h3 class="font-display font-bold text-base">Delete Subject</h3>
+                        <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                            Delete “${esc(stk.name)}”? ${detail} This action cannot be undone.
+                        </p>
+                    </div>
+                    <div class="flex justify-end gap-2 flex-wrap">
+                        <button type="button" onclick="closeDialog()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/[0.12] transition-colors">Cancel</button>
+                        <button type="button" onclick="deleteStack('${safeId(stk.id)}')" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors">Delete</button>
+                    </div>
+                </div>
+            `);
+        }
+
+        function deleteStack(stackId) {
+            if (!state.stacks.some(s => s.id === stackId)) return; // ignore double taps
+            const now = markTouched();
+            state.deletedStackIds.push({ id: stackId, at: now });
+            state.cards.filter(c => c.stackId === stackId).forEach(c => {
+                state.deletedCardIds.push({ id: c.id, at: now });
+            });
+            state.stacks = state.stacks.filter(s => s.id !== stackId);
+            state.cards = state.cards.filter(c => c.stackId !== stackId); // review history lives on each card
+            if (state.selectedStackId === stackId) state.selectedStackId = null;
+            if (state.revisingStackId === stackId) {
+                state.revisingStackId = null;
+                state.reviseQueue = [];
+                state.reviseIndex = 0;
+                state.flipped = false;
+            }
+            saveData();
+            closeDialog();
+            renderHubBody();
+            toast('subject deleted', 'trash-2');
+        }
+
+        function hubProgressHTML() {
+            let dueToday = 0;
+            let totalOverdue = 0;
+            for (const c of state.cards) {
+                const ev = evaluateCard(c);
+                if (ev.status === 'due') dueToday += 1;
+                if (ev.status === 'overdue') totalOverdue += 1;
+            }
+            return `
+                <div class="grid grid-cols-2 gap-3 sm:gap-4">
+                    <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
+                        <p class="font-display font-bold text-3xl">${dueToday}</p>
+                        <p class="text-xs text-slate-500 mt-1">Due Today</p>
+                    </div>
+                    <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
+                        <p class="font-display font-bold text-3xl text-red-500">${totalOverdue}</p>
+                        <p class="text-xs text-slate-500 mt-1">Total Overdue</p>
+                    </div>
+                </div>
+            `;
+        }
+
+        function hubCurveHTML() {
+            return `
+                <div class="space-y-3">
+                    <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-semibold lowercase">forgetting curve</span>
+                            <button type="button" onclick="drawCurve(true)" class="min-h-[44px] min-w-[44px] -my-2 px-2 rounded-lg text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white lowercase">replay</button>
+                        </div>
+                        <div class="w-full h-56 md:h-72">
+                            <canvas id="curve-canvas" class="w-full h-full block"></canvas>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span class="inline-flex items-center gap-1.5">
+                                <span class="w-3 h-0.5 bg-red-400 inline-block"></span> without review
+                            </span>
+                            <span class="inline-flex items-center gap-1.5">
+                                <span class="w-3 h-0.5 bg-slate-900 dark:bg-white inline-block"></span> day 1, 3, 7, 30
+                            </span>
+                        </div>
+                    </div>
+                    <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-2">
+                        <p>Memory tends to decay rapidly after initial learning when information is not revisited—a pattern often modeled by the Ebbinghaus forgetting curve.</p>
+                        <p>Actively recalling a card at expanding intervals (day 1, 3, 7, and 30) interrupts decay and reinforces retrieval strength, though actual retention varies by topic, prior knowledge, and sleep.</p>
+                    </div>
+                </div>
+            `;
+        }
+
+        function hubAccountHTML() {
+            const auth = window.flyAuth || { phase: 'loading' };
+            if (auth.phase === 'loading') {
+                return `
+                    <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] shadow-sm">
+                        <p class="text-xs text-slate-400 lowercase">account</p>
+                    </div>
+                `;
+            }
+            if (auth.phase === 'signed_out') {
+                return `
+                    <div class="space-y-3">
+                        <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] shadow-sm space-y-3">
+                            <p class="text-sm font-medium lowercase">account</p>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">Sign in to keep flashcards, subjects and progress on your account, on every device.</p>
+                            <label for="fly-username" class="block text-sm font-medium">Username</label>
+                            <input id="fly-username" type="text" maxlength="20" autocomplete="username" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
+                            <p class="fly-username-error text-xs text-red-500 min-h-[1rem]"></p>
+                        </div>
+                        <button type="button" onclick="flySignInGoogle()" class="fly-sheen w-full min-h-[44px] py-3.5 rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-xs tracking-[0.14em]">sign in with Google</button>
+                    </div>
+                `;
+            }
+            if (auth.phase === 'needs_username') {
+                return `
+                    <div class="space-y-3">
+                        <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] shadow-sm space-y-3">
+                            <label for="fly-username" class="block text-sm font-medium">Username</label>
+                            <input id="fly-username" type="text" maxlength="20" autocomplete="username" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
+                            <p class="fly-username-error text-xs text-red-500 min-h-[1rem]"></p>
+                            <button type="button" onclick="flySubmitUsername()" class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">continue</button>
+                        </div>
+                        <button type="button" onclick="flySignOut()" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.07] text-xs font-semibold lowercase">sign out</button>
+                    </div>
+                `;
+            }
+            const name = auth.username ? '@' + auth.username : '';
+            const email = auth.email || '';
+            return `
+                <div class="space-y-3">
+                    <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] shadow-sm space-y-1">
+                        <p class="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">signed in</p>
+                        <p class="font-display font-semibold text-sm">${esc(name)}</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 break-all">${esc(email)}</p>
+                        <p class="text-xs text-slate-400 pt-2 leading-relaxed">Flashcards, subjects and progress stay with this Google account.</p>
+                    </div>
+                    <button type="button" onclick="flySignOut()" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.07] text-xs font-semibold lowercase">sign out</button>
+                </div>
+            `;
+        }
+
+        function hubSettingsHTML() {
+            const dark = document.documentElement.classList.contains('dark');
+            return `
+                <div class="space-y-3">
+                    <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between shadow-sm">
+                        <span class="text-sm font-medium lowercase">dark mode</span>
+                        <button type="button" onclick="toggleTheme()" aria-pressed="${dark}" class="min-w-[64px] min-h-[44px] px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-white/[0.08] text-xs font-semibold lowercase transition-colors">${dark ? 'on' : 'off'}</button>
+                    </div>
+
+                    <button type="button" onclick="openResetConfirmDialog()" class="w-full py-3.5 rounded-2xl border border-red-200/80 dark:border-red-900/50 text-red-600 dark:text-red-400 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
+                        Reset Data
+                    </button>
+                </div>
+            `;
+        }
+
+        function openResetConfirmDialog() {
+            openDialog(`
+                <div class="space-y-5">
+                    <div class="space-y-2">
+                        <h3 class="font-display font-bold text-base">Reset Data</h3>
+                        <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            Are you sure you want to reset all app data? This action cannot be undone.
+                        </p>
+                    </div>
+                    <div class="flex justify-end gap-2 flex-wrap">
+                        <button type="button" onclick="closeDialog()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/[0.12] transition-colors">Cancel</button>
+                        <button type="button" onclick="confirmResetData()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors">Reset Data</button>
+                    </div>
+                </div>
+            `);
+        }
+
+        function confirmResetData() {
+            const auth = window.flyAuth;
+            const signedIn = auth && auth.phase !== 'signed_out' && auth.phase !== 'loading';
+            if (!signedIn) {
+                try {
+                    localStorage.removeItem(STORAGE_KEY);
+                } catch (err) {
+                    console.error('Reset storage error:', err);
+                }
+                state.stacks = [];
+                state.cards = [];
+                state.deletedStackIds = [];
+                state.deletedCardIds = [];
+                state.userTouched = false;
+                state.dirty = false;
+                state.syncedAt = null;
+                state.clearedAt = null;
+                state.pendingSeed = true;
+                state.selectedStackId = null;
+                state.revisingStackId = null;
+                state.reviseQueue = [];
+                state.reviseIndex = 0;
+                state.flipped = false;
+                closeDialog();
+                renderHubBody();
+                toast('data reset', 'trash-2');
+                return;
+            }
+            const now = new Date().toISOString();
+            state.stacks.forEach(stk => state.deletedStackIds.push({ id: stk.id, at: now }));
+            state.cards.forEach(card => state.deletedCardIds.push({ id: card.id, at: now }));
+            state.clearedAt = now;
+            state.stacks = [];
+            state.cards = [];
+            state.userTouched = true;
+            state.dirty = true;
+            state.pendingSeed = false;
+            state.selectedStackId = null;
+            state.revisingStackId = null;
+            state.reviseQueue = [];
+            state.reviseIndex = 0;
+            state.flipped = false;
+            saveData();
+            closeDialog();
+            renderHubBody();
+            toast('data reset', 'trash-2');
+        }
+
+        /* ---------------- Forgetting Curve Canvas ---------------- */
+        function drawCurve(animate = true) {
+            const canvas = document.getElementById('curve-canvas');
+            if (!canvas) return;
+            if (state.curveRaf) {
+                cancelAnimationFrame(state.curveRaf);
+                state.curveRaf = null;
+            }
+            const rect = canvas.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.max(1, rect.width * dpr);
+            canvas.height = Math.max(1, rect.height * dpr);
+            const ctx = canvas.getContext('2d');
+            ctx.scale(dpr, dpr);
+
+            const W = rect.width;
+            const H = rect.height;
+            const padL = 30;
+            const padR = 10;
+            const padT = 14;
+            const padB = 24;
+            const plotW = W - padL - padR;
+            const plotH = H - padT - padB;
+            const isDark = document.documentElement.classList.contains('dark');
+
+            const markers = [
+                { label: 'd0', x: 0.0 },
+                { label: 'd1', x: 0.16 },
+                { label: 'd3', x: 0.36 },
+                { label: 'd7', x: 0.62 },
+                { label: 'd30', x: 0.92 }
+            ];
+
+            const noRev = t => 0.95 * Math.exp(-4.4 * t) + 0.05;
+            const spaced = t => {
+                if (t < 0.16) return 0.96 * Math.exp(-4.0 * t);
+                if (t < 0.36) return 0.98 * Math.exp(-1.8 * (t - 0.16));
+                if (t < 0.62) return 0.99 * Math.exp(-0.9 * (t - 0.36));
+                if (t < 0.92) return 0.99 * Math.exp(-0.45 * (t - 0.62));
+                return 1.0 * Math.exp(-0.2 * (t - 0.92));
+            };
+
+            function renderFrame(progress) {
+                ctx.clearRect(0, 0, W, H);
+                ctx.strokeStyle = isDark ? '#334155' : '#E2E8F0';
+                ctx.lineWidth = 1;
+                [0, 0.5, 1].forEach(v => {
+                    const y = padT + plotH * (1 - v);
+                    ctx.beginPath();
+                    ctx.moveTo(padL, y);
+                    ctx.lineTo(padL + plotW, y);
+                    ctx.stroke();
+                    ctx.fillStyle = isDark ? '#94A3B8' : '#64748B';
+                    ctx.font = '10px Inter, sans-serif';
+                    ctx.textAlign = 'right';
+                    ctx.fillText(`${Math.round(v * 100)}%`, padL - 6, y + 3);
+                });
+
+                ctx.textAlign = 'center';
+                markers.forEach(m => {
+                    ctx.fillStyle = isDark ? '#94A3B8' : '#64748B';
+                    ctx.font = '600 10px Inter, sans-serif';
+                    ctx.fillText(m.label, padL + m.x * plotW, H - 6);
+                });
+
+                const steps = 140;
+                const maxStep = Math.floor(steps * progress);
+
+                ctx.save();
+                ctx.strokeStyle = '#F87171';
+                ctx.lineWidth = 1.8;
+                ctx.setLineDash([4, 4]);
+                ctx.beginPath();
+                for (let i = 0; i <= maxStep; i++) {
+                    const t = i / steps;
+                    const x = padL + t * plotW;
+                    const y = padT + plotH * (1 - noRev(t));
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.restore();
+
+                ctx.save();
+                ctx.strokeStyle = isDark ? '#F8FAFC' : '#0F172A';
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                for (let i = 0; i <= maxStep; i++) {
+                    const t = i / steps;
+                    const x = padL + t * plotW;
+                    const y = padT + plotH * (1 - spaced(t));
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            if (!animate) {
+                renderFrame(1);
+                return;
+            }
+            let start = null;
+            function step(ts) {
+                if (!start) start = ts;
+                const p = Math.min((ts - start) / 1400, 1);
+                renderFrame(p);
+                if (p < 1) state.curveRaf = requestAnimationFrame(step);
+                else state.curveRaf = null;
+            }
+            state.curveRaf = requestAnimationFrame(step);
+        }
+
+
+        const OWNER_KEY = 'memocurve_owner_v1';
+        const STASH_PREFIX = 'memocurve_stash_v1:';
+        let pushTimer = null;
+        let askedUsername = false;
+
+        function isPristineSeed() {
+            if (state.userTouched) return false;
+            if (state.stacks.length !== 2 || state.cards.length !== 4) return false;
+            const stacks = state.stacks.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
+            if (stacks[0].id !== 'stk_cog' || stacks[0].name !== 'cognitive science') return false;
+            if (stacks[1].id !== 'stk_sys' || stacks[1].name !== 'system design') return false;
+            const byId = {};
+            state.cards.forEach(c => { byId[c.id] = c; });
+            const spec = {
+                crd_1: { ms: '', h: 0, q: 'What is the spacing effect?' },
+                crd_2: { ms: '1', h: 1, q: 'What is active recall?' },
+                crd_3: { ms: '1,3', h: 2, q: 'Latency vs. throughput?' },
+                crd_4: { ms: '', h: 0, q: 'What does a CDN do?' }
+            };
+            return Object.keys(spec).every(id => {
+                const c = byId[id];
+                if (!c || c.question !== spec[id].q) return false;
+                const ms = (c.completedMilestones || []).join(',');
+                const h = (c.history || []).length;
+                return ms === spec[id].ms && h === spec[id].h;
+            });
+        }
+
+        function hasRealLocal() {
+            if (state.pendingSeed) return false;
+            if (isPristineSeed()) return false;
+            if (state.userTouched) return true;
+            return state.stacks.length > 0 || state.cards.length > 0;
+        }
+
+        function authReady() {
+            const auth = window.flyAuth;
+            return auth && (auth.phase === 'ready' || auth.phase === 'needs_username') && auth.userId;
+        }
+
+        function scheduleCloudPush() {
+            if (!state.userTouched) return;
+            if (!hasRealLocal() && !state.clearedAt) return;
+            if (!authReady()) return;
+            state.dirty = true;
+            clearTimeout(pushTimer);
+            pushTimer = setTimeout(() => { void pushNow(); }, 450);
+        }
+
+        function currentPayload() {
+            return {
+                stacks: state.stacks,
+                cards: state.cards,
+                deletedStackIds: state.deletedStackIds,
+                deletedCardIds: state.deletedCardIds,
+                clearedAt: state.clearedAt,
+                userTouched: true,
+                updatedAt: new Date().toISOString()
+            };
+        }
+
+        async function pushNow() {
+            if (!authReady() || !state.userTouched) return;
+            if (state.syncing) {
+                clearTimeout(pushTimer);
+                pushTimer = setTimeout(() => { void pushNow(); }, 700);
+                return;
+            }
+            state.syncing = true;
+            try {
+                const res = await window.flyAuth.push(currentPayload());
+                if (res && res.ok) {
+                    if (res.payload) adoptRemote(res.payload);
+                    else {
+                        state.dirty = false;
+                        state.syncedAt = res.updatedAt || null;
+                        saveData({ silent: true });
+                    }
+                }
+            } catch (err) {
+                console.error('sync failed', err);
+            } finally {
+                state.syncing = false;
+            }
+        }
+
+        function refreshVisible() {
+            if (!(state.view === 'revise' && state.revisingStackId)) {
+                if (state.view !== 'home') renderView();
+            }
+            const hub = document.getElementById('hub-overlay');
+            if (hub && !hub.classList.contains('hidden')) renderHubBody();
+        }
+
+        function adoptRemote(remote) {
+            state.stacks = Array.isArray(remote.stacks) ? remote.stacks : [];
+            state.cards = Array.isArray(remote.cards) ? remote.cards : [];
+            state.deletedStackIds = Array.isArray(remote.deletedStackIds) ? remote.deletedStackIds : [];
+            state.deletedCardIds = Array.isArray(remote.deletedCardIds) ? remote.deletedCardIds : [];
+            state.clearedAt = remote.clearedAt || null;
+            state.userTouched = Boolean(remote.userTouched);
+            state.dirty = false;
+            state.pendingSeed = false;
+            state.syncedAt = remote.updatedAt || null;
+            saveData({ silent: true });
+            refreshVisible();
+        }
+
+        function tombMap(list) {
+            const m = new Map();
+            for (const t of list || []) {
+                if (!t || !t.id) continue;
+                const prev = m.get(t.id);
+                if (!prev || (t.at || '') > prev) m.set(t.id, t.at || '');
+            }
+            return m;
+        }
+
+        function mergeItems(localItems, remoteItems, tombs, clearedAt) {
+            const map = new Map();
+            for (const item of [...(remoteItems || []), ...(localItems || [])]) {
+                if (!item || !item.id) continue;
+                const at = item.updatedAt || item.createdAt || item.creationDate || '';
+                if (clearedAt && (!at || at <= clearedAt)) continue;
+                const tomb = tombs.get(item.id);
+                if (tomb && (!at || at <= tomb)) continue;
+                const prev = map.get(item.id);
+                const prevAt = prev ? (prev.updatedAt || prev.createdAt || prev.creationDate || '') : null;
+                if (!prev || at >= prevAt) map.set(item.id, item);
+            }
+            return [...map.values()];
+        }
+
+        function mergeState(local, remote) {
+            const clearedAt = [local.clearedAt, remote.clearedAt].filter(Boolean).sort().pop() || null;
+            const tombsStacks = tombMap([...(local.deletedStackIds || []), ...(remote.deletedStackIds || [])]);
+            const tombsCards = tombMap([...(local.deletedCardIds || []), ...(remote.deletedCardIds || [])]);
+            const stacks = mergeItems(local.stacks, remote.stacks, tombsStacks, clearedAt);
+            const aliveStacks = new Set(stacks.map(stk => stk.id));
+            const cards = mergeItems(local.cards, remote.cards, tombsCards, clearedAt).filter(card => {
+                if (aliveStacks.has(card.stackId)) return true;
+                const tomb = tombsStacks.get(card.stackId);
+                const at = card.updatedAt || card.createdAt || '';
+                return !(tomb && (!at || at <= tomb));
+            }).filter(card => aliveStacks.has(card.stackId));
+            return {
+                stacks,
+                cards,
+                deletedStackIds: [...tombsStacks].map(([id, at]) => ({ id, at })),
+                deletedCardIds: [...tombsCards].map(([id, at]) => ({ id, at })),
+                clearedAt,
+                userTouched: true
+            };
+        }
+
+        async function reconcile() {
+            if (!authReady() || state.syncing) return;
+            state.syncing = true;
+            try {
+                const remote = await window.flyAuth.pull();
+                const remoteTouched = Boolean(remote && remote.userTouched);
+                const localReal = hasRealLocal();
+                if (!remoteTouched) {
+                    if (localReal) {
+                        state.userTouched = true;
+                        const res = await window.flyAuth.push(currentPayload());
+                        if (res && res.ok) {
+                            if (res.payload) adoptRemote(res.payload);
+                            else {
+                                state.dirty = false;
+                                state.syncedAt = res.updatedAt || null;
+                                saveData({ silent: true });
+                            }
+                        }
+                    } else if (state.pendingSeed) {
+                        seedSampleData();
+                    }
+                    return;
+                }
+                if (!localReal) {
+                    adoptRemote(remote);
+                    return;
+                }
+                if (!state.dirty && state.syncedAt && remote.updatedAt && remote.updatedAt <= state.syncedAt) return;
+                if (!state.dirty && remote.updatedAt && (!state.syncedAt || remote.updatedAt > state.syncedAt)) {
+                    adoptRemote(remote);
+                    return;
+                }
+                const merged = mergeState(state, remote);
+                state.stacks = merged.stacks;
+                state.cards = merged.cards;
+                state.deletedStackIds = merged.deletedStackIds;
+                state.deletedCardIds = merged.deletedCardIds;
+                state.clearedAt = merged.clearedAt;
+                state.userTouched = true;
+                state.pendingSeed = false;
+                state.dirty = true;
+                saveData({ silent: true });
+                const res = await window.flyAuth.push(currentPayload());
+                if (res && res.ok) {
+                    if (res.payload) adoptRemote(res.payload);
+                    else {
+                        state.dirty = false;
+                        state.syncedAt = res.updatedAt || null;
+                        saveData({ silent: true });
+                        refreshVisible();
+                    }
+                }
+            } catch (err) {
+                console.error('sync failed', err);
+            } finally {
+                state.syncing = false;
+            }
+        }
+
+        function onSignedIn(userId) {
+            let owner = null;
+            try { owner = localStorage.getItem(OWNER_KEY); } catch (_) {}
+            if (owner && owner !== userId) {
+                try {
+                    localStorage.setItem(STASH_PREFIX + owner, localStorage.getItem(STORAGE_KEY) || '');
+                    const stashed = localStorage.getItem(STASH_PREFIX + userId);
+                    if (stashed) localStorage.setItem(STORAGE_KEY, stashed);
+                    else localStorage.removeItem(STORAGE_KEY);
+                } catch (err) {
+                    console.error('account switch storage error', err);
+                }
+                loadData();
+                if (state.view !== 'revise') renderView();
+            }
+            try { localStorage.setItem(OWNER_KEY, userId); } catch (_) {}
+            void reconcile();
+        }
+
+        function onFlyAuth() {
+            const auth = window.flyAuth;
+            if (!auth || auth.phase === 'loading') return;
+            const hub = document.getElementById('hub-overlay');
+            if (hub && !hub.classList.contains('hidden') && state.hubTab === 'account') renderHubBody();
+            if (auth.phase === 'signed_out') {
+                askedUsername = false;
+                if (state.pendingSeed) seedSampleData();
+                return;
+            }
+            if (auth.phase === 'needs_username' && !askedUsername) {
+                let pending = '';
+                try { pending = localStorage.getItem(PENDING_USERNAME_KEY) || ''; } catch (_) {}
+                if (/^[a-z0-9_]{3,20}$/.test(pending) && auth.chooseUsername) {
+                    askedUsername = true;
+                    Promise.resolve(auth.chooseUsername(pending)).then((res) => {
+                        if (res && res.ok) {
+                            try { localStorage.removeItem(PENDING_USERNAME_KEY); } catch (_) {}
+                            return;
+                        }
+                        askedUsername = false;
+                        openUsernameDialog();
+                        const input = document.getElementById('fly-username-dialog');
+                        if (input) input.value = pending;
+                    }).catch(() => {
+                        askedUsername = false;
+                        openUsernameDialog();
+                    });
+                } else {
+                    askedUsername = true;
+                    openUsernameDialog();
+                }
+            }
+            if (auth.userId) onSignedIn(auth.userId);
+        }
+
+        function openUsernameDialog() {
+            openDialog(`
+                <div class="space-y-4">
+                    <label for="fly-username-dialog" class="block text-sm font-medium">Username</label>
+                    <input id="fly-username-dialog" type="text" maxlength="20" autocomplete="username" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
+                    <p class="fly-username-error text-xs text-red-500 min-h-[1rem]"></p>
+                    <div class="flex justify-end gap-2 flex-wrap">
+                        <button type="button" onclick="closeDialog()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200">later</button>
+                        <button type="button" onclick="flySubmitUsername()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-white dark:text-slate-900">continue</button>
+                    </div>
+                </div>
+            `);
+        }
+
+        const PENDING_USERNAME_KEY = 'fly_pending_username';
+
+        function readTypedUsername() {
+            const input = document.getElementById('fly-username-dialog') || document.getElementById('fly-username');
+            const name = (input && input.value ? input.value : '').trim().toLowerCase();
+            const errEl = input && input.parentElement ? input.parentElement.querySelector('.fly-username-error') : null;
+            return { input, name, errEl };
+        }
+
+        function stashPendingUsername(name) {
+            try { localStorage.setItem(PENDING_USERNAME_KEY, name); } catch (_) {}
+        }
+
+        function flySignInGoogle() {
+            const auth = window.flyAuth;
+            if (!auth || !auth.signInGoogle) return;
+            const typed = readTypedUsername();
+            if (typed.input && typed.name && !/^[a-z0-9_]{3,20}$/.test(typed.name)) {
+                if (typed.errEl) typed.errEl.textContent = 'use 3–20 letters, numbers, or underscores';
+                return;
+            }
+            if (typed.name && /^[a-z0-9_]{3,20}$/.test(typed.name)) stashPendingUsername(typed.name);
+            Promise.resolve(auth.signInGoogle()).catch(() => toast('could not sign in', 'alert-circle'));
+        }
+
+        function flySignOut() {
+            const auth = window.flyAuth;
+            if (!auth || !auth.signOut) return;
+            Promise.resolve(auth.signOut()).catch(() => toast('could not sign out', 'alert-circle'));
+        }
+
+        async function flySubmitUsername() {
+            const typed = readTypedUsername();
+            const name = typed.name;
+            const errEl = typed.errEl;
+            const show = (msg) => {
+                if (errEl) errEl.textContent = msg;
+                else toast(msg, 'alert-circle');
+            };
+            if (!/^[a-z0-9_]{3,20}$/.test(name)) {
+                show('use 3–20 letters, numbers, or underscores');
+                return;
+            }
+            const auth = window.flyAuth;
+            const signedIn = auth && auth.userId && (auth.phase === 'ready' || auth.phase === 'needs_username');
+            if (!signedIn) {
+                stashPendingUsername(name);
+                flySignInGoogle();
+                return;
+            }
+            try {
+                const res = await auth.chooseUsername(name);
+                if (!res || !res.ok) {
+                    if (res && res.error === 'sign in first') {
+                        stashPendingUsername(name);
+                        flySignInGoogle();
+                        return;
+                    }
+                    show((res && res.error) || 'could not save username');
+                    return;
+                }
+                try { localStorage.removeItem(PENDING_USERNAME_KEY); } catch (_) {}
+                closeDialog();
+                toast('saved');
+            } catch (_) {
+                show('could not save username');
+            }
+        }
+
+        function bootFly() {
+            if (window.__flyBooted) return;
+            window.__flyBooted = true;
+            initTheme();
+            loadData();
+            setView('home');
+
+            /* Soft keyboard: keep focused field in view */
+            if (window.visualViewport) {
+                const vv = window.visualViewport;
+                const onVV = () => {
+                    const active = document.activeElement;
+                    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+                        setTimeout(() => {
+                            try { active.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+                        }, 50);
+                    }
+                };
+                vv.addEventListener('resize', onVV);
+            }
+
+            window.addEventListener('orientationchange', () => {
+                setTimeout(() => {
+                    const main = document.getElementById('main-view');
+                    if (main) main.scrollTop = Math.min(main.scrollTop, main.scrollHeight);
+                    resizeCurve();
+                }, 150);
+            });
+
+            /* Keep chart bitmap crisp on window resize, split-screen and rotation */
+            let curveResizeTimer = null;
+            function resizeCurve() {
+                clearTimeout(curveResizeTimer);
+                curveResizeTimer = setTimeout(() => {
+                    const hub = document.getElementById('hub-overlay');
+                    if (state.hubTab === 'curve' && hub && !hub.classList.contains('hidden')) {
+                        drawCurve(false);
+                    }
+                }, 120);
+            }
+            window.addEventListener('resize', resizeCurve);
+
+            /* Keyboard: flip flashcard with Enter/Space, dismiss layers with Escape */
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    const dialog = document.getElementById('dialog-overlay');
+                    if (dialog && !dialog.classList.contains('hidden')) {
+                        e.preventDefault();
+                        closeDialog();
+                        return;
+                    }
+                    const hub = document.getElementById('hub-overlay');
+                    if (hub && !hub.classList.contains('hidden')) {
+                        e.preventDefault();
+                        closeHub();
+                    }
+                    return;
+                }
+                if (e.target && e.target.id === 'revise-card' && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    if (!e.repeat) toggleFlip();
+                }
+            });
+
+            window.addEventListener('fly-auth', onFlyAuth);
+            window.addEventListener('focus', () => { void reconcile(); });
+            window.addEventListener('online', () => { void reconcile(); });
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') void reconcile();
+            });
+            onFlyAuth();
+        }
+        window.bootFly = bootFly;
