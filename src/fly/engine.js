@@ -1030,10 +1030,7 @@
 
         function closeHub() {
             clearTimeout(hubCloseTimer);
-            if (state.curveRaf) {
-                cancelAnimationFrame(state.curveRaf);
-                state.curveRaf = null;
-            }
+            stopCurvePlayback();
             const overlay = document.getElementById('hub-overlay');
             const sheet = document.getElementById('hub-sheet');
             sheet.classList.remove('translate-y-0', 'opacity-100');
@@ -1051,10 +1048,7 @@
         }
 
         function switchHubTab(tab) {
-            if (state.curveRaf) {
-                cancelAnimationFrame(state.curveRaf);
-                state.curveRaf = null;
-            }
+            if (state.hubTab === "curve") stopCurvePlayback();
             state.hubTab = tab;
             if (tab !== 'library') state.selectedStackId = null;
 
@@ -1086,7 +1080,8 @@
                 body.innerHTML = hubProgressHTML();
             } else if (state.hubTab === 'curve') {
                 body.innerHTML = hubCurveHTML();
-                setTimeout(() => drawCurve(true), 40);
+                const curveCanvas = document.getElementById("curve-canvas");
+                requestAnimationFrame(() => { if (curveCanvas === document.getElementById("curve-canvas") && state.hubTab === "curve") drawCurve(); });
             } else if (state.hubTab === 'account') {
                 body.innerHTML = hubAccountHTML();
             } else {
@@ -1276,27 +1271,37 @@
         function hubCurveHTML() {
             return `
                 <div class="space-y-3">
-                    <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
-                        <div class="flex items-center justify-between gap-2">
-                            <span class="text-xs font-semibold lowercase">forgetting curve</span>
-                            <button type="button" data-action="drawCurve" data-arg="true" class="min-h-[44px] min-w-[44px] -my-2 px-2 rounded-lg text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white lowercase">replay</button>
+                    <section aria-labelledby="curve-title" class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
+                        <div>
+                            <h2 id="curve-title" class="text-sm font-semibold text-slate-900 dark:text-slate-100">Forgetting curve</h2>
+                            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">Spaced reviews on days 1, 3, 7 and 30 can strengthen recall and slow forgetting.</p>
                         </div>
-                        <div class="w-full h-56 md:h-72">
-                            <canvas id="curve-canvas" role="img" aria-label="Illustrative retention curve with repeated reviews on days 1, 3, 7 and 30" class="w-full h-full block"></canvas>
+                        <div class="flex flex-wrap items-center gap-2">
+                                <button id="curve-play" type="button" aria-label="Play animation" data-action="toggleCurvePlayback" class="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-white dark:text-slate-900">Play</button>
+                                <button type="button" data-action="restartCurve" class="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 text-xs font-medium text-slate-700 dark:text-slate-200">Restart</button>
+                                <div class="inline-flex items-center gap-2"><label for="curve-speed" class="text-xs text-slate-600 dark:text-slate-300">Speed</label>
+                                <select id="curve-speed" class="min-h-[44px] px-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs" aria-label="Animation speed">
+                                    <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+                                </select></div>
+                            </div>
+                        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
+                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:24px;border-top:2px dashed #e05a5a"></span> No review</span>
+                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" class="w-6 h-0.5 bg-slate-900 dark:bg-white inline-block"></span> Spaced reviews</span>
                         </div>
-                        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                            <span class="inline-flex items-center gap-1.5">
-                                <span class="w-3 h-0.5 bg-red-400 inline-block"></span> without review
-                            </span>
-                            <span class="inline-flex items-center gap-1.5">
-                                <span class="w-3 h-0.5 bg-slate-900 dark:bg-white inline-block"></span> day 1, 3, 7, 30
-                            </span>
+                        <p class="text-xs font-medium text-slate-600 dark:text-slate-300">Illustrative memory retained</p>
+                        <div class="w-full" style="height:clamp(140px,26dvh,230px)">
+                            <canvas id="curve-canvas" role="img" aria-label="Illustrative memory retention. Without review, retention declines; with reviews at days 1, 3, 7 and 30, retention rises at each review and declines more gradually. The time intervals are not to scale." class="w-full h-full block"></canvas>
                         </div>
-                    </div>
-                    <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-2">
-                        <p>Memory tends to decay rapidly after initial learning when information is not revisited—a pattern often modeled by the Ebbinghaus forgetting curve.</p>
-                        <p>Actively recalling a card at expanding intervals (day 1, 3, 7, and 30) interrupts decay and reinforces retrieval strength, though actual retention varies by topic, prior knowledge, and sleep.</p>
-                    </div>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400 text-center">Review days · intervals not to scale</p>
+                        <div class="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
+                            <div class="flex items-center justify-between gap-2">
+                                <label for="curve-timeline" class="text-xs font-medium">Explore timeline</label>
+                                <output id="curve-status" aria-live="off" for="curve-timeline" class="text-xs text-slate-600 dark:text-slate-300"></output>
+                            </div>
+                            <input id="curve-timeline" type="range" min="0" max="1000" step="1" value="1000" aria-label="Explore review timeline" class="w-full min-h-[44px]" style="accent-color:#64748b">
+                                <p class="text-[11px] text-slate-500 dark:text-slate-400">Drag the timeline to explore each review. Dots mark reviews; this model is illustrative, not a personal prediction.</p>
+                        </div>
+                    </section>
                 </div>
             `;
         }
@@ -1453,119 +1458,161 @@
         }
 
         /* ---------------- Forgetting Curve Canvas ---------------- */
-        function drawCurve(animate = true) {
-            if (matchMedia('(prefers-reduced-motion: reduce)').matches) animate = false;
-            const canvas = document.getElementById('curve-canvas');
-            if (!canvas) return;
-            if (state.curveRaf) {
-                cancelAnimationFrame(state.curveRaf);
-                state.curveRaf = null;
+        const curvePlayer = { progress: 1, speed: 1, playing: false, last: null, render: null, canvas: null };
+        // Milestones are deliberately spaced for readability, not proportional to elapsed days.
+        const curveMilestones = [
+            { day: 0, x: 0 }, { day: 1, x: 0.16 / 0.92 }, { day: 3, x: 0.36 / 0.92 },
+            { day: 7, x: 0.62 / 0.92 }, { day: 30, x: 1 }
+        ];
+        const curveRates = [4.0, 1.8, 0.9, 0.45];
+
+        function curveIsVisible() {
+            return state.hubTab === 'curve' && !document.getElementById('hub-overlay')?.classList.contains('hidden')
+                && curvePlayer.canvas === document.getElementById('curve-canvas');
+        }
+
+        function curveDay(progress) {
+            for (let i = 1; i < curveMilestones.length; i++) {
+                const left = curveMilestones[i-1], right = curveMilestones[i];
+                if (progress <= right.x) return left.day + (right.day-left.day) * (progress-left.x)/(right.x-left.x);
             }
-            const rect = canvas.getBoundingClientRect();
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            canvas.width = Math.max(1, rect.width * dpr);
-            canvas.height = Math.max(1, rect.height * dpr);
-            const ctx = canvas.getContext('2d');
-            ctx.scale(dpr, dpr);
+            return 30;
+        }
 
-            const W = rect.width;
-            const H = rect.height;
-            const padL = 30;
-            const padR = 10;
-            const padT = 14;
-            const padB = 24;
-            const plotW = W - padL - padR;
-            const plotH = H - padT - padB;
-            const isDark = document.documentElement.classList.contains('dark');
+        function updateCurveControls() {
+            const range = document.getElementById('curve-timeline');
+            const status = document.getElementById('curve-status');
+            const button = document.getElementById('curve-play');
+            if (!range || !status || !button) return;
+            const day = Math.min(30, Math.floor(curveDay(curvePlayer.progress) + 0.00001));
+            const reviews = curveMilestones.filter(m => m.day > 0 && m.x <= curvePlayer.progress + 0.000001).length;
+            const label = 'Day ' + day + ' · ' + reviews + (reviews === 1 ? ' review' : ' reviews');
+            range.value = String(Math.round(curvePlayer.progress * 1000));
+            range.setAttribute('aria-valuetext', label);
+            if (status.textContent !== label) status.textContent = label;
+            button.textContent = curvePlayer.playing ? 'Pause' : 'Play';
+            button.setAttribute('aria-label', curvePlayer.playing ? 'Pause animation' : 'Play animation');
+        }
 
-            const markers = [
-                { label: 'd0', x: 0.0 },
-                { label: 'd1', x: 0.16 },
-                { label: 'd3', x: 0.36 },
-                { label: 'd7', x: 0.62 },
-                { label: 'd30', x: 0.92 }
-            ];
+        function stopCurvePlayback() {
+            if (state.curveRaf !== null) cancelAnimationFrame(state.curveRaf);
+            state.curveRaf = null;
+            curvePlayer.playing = false;
+            curvePlayer.last = null;
+            updateCurveControls();
+        }
 
-            const noRev = t => 0.95 * Math.exp(-4.4 * t) + 0.05;
-            const spaced = t => {
-                if (t < 0.16) return 0.96 * Math.exp(-4.0 * t);
-                if (t < 0.36) return 0.98 * Math.exp(-1.8 * (t - 0.16));
-                if (t < 0.62) return 0.99 * Math.exp(-0.9 * (t - 0.36));
-                if (t < 0.92) return 0.99 * Math.exp(-0.45 * (t - 0.62));
-                return 1.0 * Math.exp(-0.2 * (t - 0.92));
-            };
+        function paintCurveProgress() {
+            if (!curveIsVisible() || !curvePlayer.render) return;
+            curvePlayer.render(curvePlayer.progress);
+            updateCurveControls();
+        }
 
-            function renderFrame(progress) {
-                ctx.clearRect(0, 0, W, H);
-                ctx.strokeStyle = isDark ? '#334155' : '#E2E8F0';
-                ctx.lineWidth = 1;
-                [0, 0.5, 1].forEach(v => {
-                    const y = padT + plotH * (1 - v);
-                    ctx.beginPath();
-                    ctx.moveTo(padL, y);
-                    ctx.lineTo(padL + plotW, y);
-                    ctx.stroke();
-                    ctx.fillStyle = isDark ? '#94A3B8' : '#64748B';
-                    ctx.font = '10px Inter, sans-serif';
-                    ctx.textAlign = 'right';
-                    ctx.fillText(`${Math.round(v * 100)}%`, padL - 6, y + 3);
-                });
-
-                ctx.textAlign = 'center';
-                markers.forEach(m => {
-                    ctx.fillStyle = isDark ? '#94A3B8' : '#64748B';
-                    ctx.font = '600 10px Inter, sans-serif';
-                    ctx.fillText(m.label, padL + m.x * plotW, H - 6);
-                });
-
-                const steps = 140;
-                const maxStep = Math.floor(steps * progress);
-
-                ctx.save();
-                ctx.strokeStyle = '#F87171';
-                ctx.lineWidth = 1.8;
-                ctx.setLineDash([4, 4]);
-                ctx.beginPath();
-                for (let i = 0; i <= maxStep; i++) {
-                    const t = i / steps;
-                    const x = padL + t * plotW;
-                    const y = padT + plotH * (1 - noRev(t));
-                    if (i === 0) ctx.moveTo(x, y);
-                    else ctx.lineTo(x, y);
-                }
-                ctx.stroke();
-                ctx.restore();
-
-                ctx.save();
-                ctx.strokeStyle = isDark ? '#F8FAFC' : '#0F172A';
-                ctx.lineWidth = 2.5;
-                ctx.beginPath();
-                for (let i = 0; i <= maxStep; i++) {
-                    const t = i / steps;
-                    const x = padL + t * plotW;
-                    const y = padT + plotH * (1 - spaced(t));
-                    if (i === 0) ctx.moveTo(x, y);
-                    else ctx.lineTo(x, y);
-                }
-                ctx.stroke();
-                ctx.restore();
-            }
-
-            if (!animate) {
-                renderFrame(1);
-                return;
-            }
-            let start = null;
+        function startCurvePlayback(restart = false) {
+            if (!curveIsVisible() || !curvePlayer.render) return;
+            stopCurvePlayback();
+            if (restart || curvePlayer.progress >= 1) curvePlayer.progress = 0;
+            curvePlayer.playing = true;
+            paintCurveProgress();
             function step(ts) {
-                if (!start) start = ts;
-                const p = Math.min((ts - start) / 1400, 1);
-                renderFrame(p);
-                if (p < 1) state.curveRaf = requestAnimationFrame(step);
-                else state.curveRaf = null;
+                if (!curvePlayer.playing || !curveIsVisible() || document.hidden) {
+                    stopCurvePlayback();
+                    return;
+                }
+                if (curvePlayer.last === null) curvePlayer.last = ts;
+                const delta = ts - curvePlayer.last;
+                if (delta >= 30) {
+                    curvePlayer.last = ts;
+                    curvePlayer.progress = Math.min(1, curvePlayer.progress + Math.min(delta, 150) * curvePlayer.speed / 7000);
+                    paintCurveProgress();
+                }
+                if (curvePlayer.progress >= 1) stopCurvePlayback();
+                else state.curveRaf = requestAnimationFrame(step);
             }
             state.curveRaf = requestAnimationFrame(step);
         }
 
+        function toggleCurvePlayback() {
+            if (curvePlayer.playing) stopCurvePlayback();
+            else startCurvePlayback();
+        }
+
+        function drawCurve() {
+            const canvas = document.getElementById('curve-canvas');
+            if (!canvas || state.hubTab !== 'curve') return;
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width < 1 || rect.height < 1) return;
+            const wasPlaying = curvePlayer.playing;
+            stopCurvePlayback();
+            curvePlayer.canvas = canvas;
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            canvas.width = Math.max(1, Math.round(rect.width * dpr));
+            canvas.height = Math.max(1, Math.round(rect.height * dpr));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            ctx.scale(dpr, dpr);
+            const W = rect.width, H = rect.height;
+            const padL = 36, padR = 20, padT = 12, padB = 26;
+            const plotW = W-padL-padR, plotH = H-padT-padB;
+            const px = t => padL + t*plotW;
+            const py = retention => padT+plotH*(1-retention);
+            const dark = document.documentElement.classList.contains('dark');
+            const ink = dark ? '#F8FAFC' : '#0F172A';
+            const muted = dark ? '#CBD5E1' : '#475569';
+            const grid = dark ? '#475569' : '#E2E8F0';
+            const red = dark ? '#FCA5A5' : '#DC2626';
+            const noReview = t => 0.95 * Math.exp(-4.4 * t * 0.92) + 0.05;
+            const reviewed = (x, start, index) => Math.exp(-curveRates[index] * (x-start) * 0.92);
+
+            curvePlayer.render = progress => {
+                ctx.clearRect(0,0,W,H);
+                ctx.lineWidth = 1;
+                ctx.font = '11px Inter, sans-serif';
+                ctx.textAlign = 'right';
+                for (const value of [0,0.25,0.5,0.75,1]) {
+                    ctx.strokeStyle = grid;
+                    ctx.beginPath(); ctx.moveTo(px(0),py(value)); ctx.lineTo(px(1),py(value)); ctx.stroke();
+                    ctx.fillStyle = muted;
+                    ctx.fillText(Math.round(value*100)+'%',padL-6,py(value)+3);
+                }
+                curveMilestones.forEach((marker,i) => {
+                    if(i>0) {
+                        ctx.save();ctx.strokeStyle=grid;ctx.setLineDash([2,4]);ctx.beginPath();
+                        ctx.moveTo(px(marker.x),py(0));ctx.lineTo(px(marker.x),py(1));ctx.stroke();ctx.restore();
+                    }
+                    ctx.textAlign = 'center';
+                    ctx.fillStyle = muted;ctx.font='600 10px Inter, sans-serif';
+                    ctx.fillText('Day '+marker.day,px(marker.x),H-8);
+                });
+                // Dashed and solid lines distinguish the two models independent of color.
+                ctx.save();ctx.strokeStyle=red;ctx.lineWidth=2;ctx.setLineDash([5,4]);ctx.beginPath();
+                const steps=Math.max(1,Math.ceil(progress*140));
+                for(let i=0;i<=steps;i++) {const t=progress*i/steps; const y=py(noReview(t)); if(i===0)ctx.moveTo(px(t),y);else ctx.lineTo(px(t),y);}
+                ctx.stroke();ctx.restore();
+                ctx.save();ctx.strokeStyle=ink;ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(px(0),py(1));
+                for(let j=0;j<curveMilestones.length-1;j++){
+                    const left=curveMilestones[j],right=curveMilestones[j+1];
+                    if(progress<left.x)break;
+                    const end=Math.min(progress,right.x);const n=Math.max(1,Math.ceil((end-left.x)*100));
+                    for(let i=1;i<=n;i++){const t=left.x+(end-left.x)*i/n;ctx.lineTo(px(t),py(reviewed(t,left.x,j)));}
+                    if(progress>=right.x)ctx.lineTo(px(right.x),py(1));
+                }
+                ctx.stroke();
+                ctx.fillStyle=ink;
+                for(const marker of curveMilestones.slice(1)){
+                    if(progress>=marker.x){ctx.beginPath();ctx.arc(px(marker.x),py(1),3.3,0,Math.PI*2);ctx.fill();}
+                }
+                ctx.restore();
+                if(progress>0 && progress<1){
+                    ctx.save();ctx.strokeStyle=muted;ctx.setLineDash([3,3]);ctx.beginPath();
+                    ctx.moveTo(px(progress),py(0));ctx.lineTo(px(progress),py(1));ctx.stroke();ctx.restore();
+                }
+            };
+            const speed = document.getElementById('curve-speed');
+            if (speed) speed.value = String(curvePlayer.speed);
+            paintCurveProgress();
+            if (wasPlaying && curvePlayer.progress < 1) startCurvePlayback();
+        }
 
         const OWNER_KEY = 'memocurve_owner_v1';
         const STASH_PREFIX = 'memocurve_stash_v1:';
@@ -2040,10 +2087,21 @@
                 saveEdit: (v) => saveEdit(safeId(v)), deleteCard: (v) => deleteCard(safeId(v)),
                 confirmDeleteCard: (v) => confirmDeleteCard(safeId(v)),
                 openDeleteStackDialog: (v) => openDeleteStackDialog(safeId(v)),
-                deleteStack: (v) => deleteStack(safeId(v)), drawCurve: () => drawCurve(true),
+                deleteStack: (v) => deleteStack(safeId(v)), toggleCurvePlayback, restartCurve: () => startCurvePlayback(true),
                 flySignInGoogle, flySignOut, flySubmitUsername, toggleTheme,
                 openResetConfirmDialog, confirmResetData, downloadBackup
             };
+            document.addEventListener('input', event => {
+                if (event.target.id !== 'curve-timeline') return;
+                const requestedProgress = Number(event.target.value) / 1000;
+                stopCurvePlayback();
+                curvePlayer.progress = Math.max(0, Math.min(1, requestedProgress));
+                paintCurveProgress();
+            });
+            document.addEventListener('change', event => {
+                if (event.target.id === 'curve-speed' && [0.5, 1, 2].includes(Number(event.target.value))) curvePlayer.speed = Number(event.target.value);
+            });
+            document.addEventListener('visibilitychange', () => { if (document.hidden && curvePlayer.playing) stopCurvePlayback(); });
             document.addEventListener('input', event => { if (event.target.id !== 'fly-library-search') return; const q = event.target.value.trim().toLowerCase(); let count = 0; document.querySelectorAll('[data-stack-name]').forEach(el => {const show=el.dataset.stackName.toLowerCase().includes(q); el.classList.toggle('hidden',!show); if(show) count++;}); document.getElementById('fly-no-results')?.classList.toggle('hidden',count>0); });
             document.addEventListener('change', event => { if (event.target.id === 'fly-import-backup') void importBackup(event.target); });
             document.addEventListener('click', event => {

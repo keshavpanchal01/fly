@@ -45,8 +45,35 @@ try {
    await p.getByRole('button',{name:'Settings',exact:true}).click();
    await p.getByRole('tab',{name:'curve',exact:true}).click();
    await p.locator('#curve-canvas').waitFor();
+   await p.waitForFunction(()=>document.getElementById('curve-status').textContent.includes('Day 30'));
+   assert.equal(await p.locator('#curve-play').innerText(),'Play');
+   assert.equal(await p.locator('#curve-timeline').inputValue(),'1000');
+   assert.equal(await p.locator('#hub-body').evaluate(el=>el.scrollWidth>el.clientWidth),false,'curve panel no horizontal overflow');
+   if(w===320||w===390||w===1440){await p.screenshot({path:'screenshots/curve-'+w+'.png'});}
+   await p.locator('#curve-timeline').fill('400');
+   assert.equal(await p.locator('#curve-timeline').inputValue(),'400');
+   assert.match(await p.locator('#curve-status').innerText(),/Day 3 · 2 reviews/);
+   await p.locator('#curve-speed').selectOption('2');
+   await p.locator('#curve-play').click();
+   await p.waitForTimeout(420);
+   await p.locator('#curve-play').click();
+   const paused=Number(await p.locator('#curve-timeline').inputValue());
+   assert.ok(paused>400 && paused<1000,'animation advances and pauses');
+   await p.waitForTimeout(250);
+   assert.equal(Number(await p.locator('#curve-timeline').inputValue()),paused);
+   if(w===390){
+     await p.setViewportSize({width:430,height:844});await p.waitForTimeout(300);
+     assert.equal(Number(await p.locator('#curve-timeline').inputValue()),paused,'resize preserves timeline');
+     await p.locator('#curve-play').click();await p.waitForFunction(()=>document.getElementById('curve-timeline').value==='1000',{},{timeout:6000});
+     assert.equal(await p.locator('#curve-play').innerText(),'Play');
+     await p.getByRole('button',{name:'Restart',exact:true}).click();await p.waitForTimeout(250);
+     assert.ok(Number(await p.locator('#curve-timeline').inputValue())<200,'restart begins again');
+   }
+
    await p.getByRole('tab',{name:'settings',exact:true}).click();
+   assert.equal(await p.evaluate(()=>state.curveRaf===null&&curvePlayer.playing===false),true,'curve cancels after leaving');
    await p.locator('button[data-action="toggleTheme"]').click();
+   if(w===390){await p.getByRole('tab',{name:'curve',exact:true}).click();await p.waitForFunction(()=>document.getElementById('curve-status').textContent.startsWith('Day'));await p.screenshot({path:'screenshots/curve-dark-430.png'});await p.getByRole('tab',{name:'settings',exact:true}).click();}
    assert.equal(await p.locator('html').evaluate(x=>x.classList.contains('dark')),true);
    await p.keyboard.press('Escape');await p.locator('#hub-overlay').waitFor({state:'hidden'});
    assert.equal(await p.locator('#card-q').inputValue(),'Draft '+w);
