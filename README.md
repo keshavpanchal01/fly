@@ -1,23 +1,20 @@
-# Fly | Adaptive Spaced Repetition
-
-A browser-based flashcard workspace designed to adapt revision intervals to actual recall performance.
+# Fly | Smarter Flashcard Revision
 
 [Live app](https://fly-e20.pages.dev/) · [GitHub Pages mirror](https://keshavpanchal01.github.io/fly/)
 
-## Problem & approach
+## What it does
+A flashcard app that changes when a learner sees each card based on how well they remember it.
 
-Fixed intervals and repetitive queues can leave unfamiliar cards under-practised. Fly integrates the official **FSRS-6** scheduler with coverage-aware queues and recall forecasts.
+## How it works
+- Learners rate their recall, and the FSRS-6 scheduling library calculates the next review.
+- Revision queues prioritise overdue, unfamiliar and harder cards, while a full-coverage mode helps learners review the whole deck.
+- Progress and recall forecasts show what needs practice. Cards are stored on the device, with JSON backup and restore.
 
-**Contribution:** Product direction, learning-workflow requirements and iterative usability improvements; development was AI-assisted. FSRS-6 is an existing open-source library.
+**My contribution:** Defined the learning workflow, feature priorities and usability improvements; development was AI-assisted.
 
-## Features
+**Why it matters:** Helps learners avoid repeatedly practising familiar cards while neglecting weaker topics. The forecasts are estimates, not guaranteed learning outcomes.
 
-- Four recall grades, adaptive intervals and 90% or 95% retention targets.
-- All-due and full-coverage revision modes, prioritising overdue and unreviewed cards.
-- Distinct-card progress, first-attempt recall and interactive recall forecasts.
-- Library, Progress and Settings; local data, JSON backup/restore, responsive and keyboard-accessible interface.
-
-**Stack:** JavaScript · HTML/CSS · Tailwind CSS · ts-fsrs 5.4.2 · TypeScript · React · Vite · Node.js · Playwright
+**Technology:** JavaScript, HTML/CSS, Tailwind CSS, ts-fsrs 5.4.2, TypeScript, React, Vite, Node.js, Playwright.
 
 ## Structure
 
@@ -45,6 +42,6 @@ npm run build
 npm run preview -- --host 127.0.0.1 --port 8099
 ```
 
-**Outcome:** The January 2027 audit documented six viewport checks, typecheck and build success. The live static app keeps study data on-device; cloud sync is not enabled. Recall forecasts are estimates, not measured learning outcomes.
+**Verification:** Six viewport sizes checked; type checking and build passed. Cloud sync is not enabled.
 
 [Technical audit, scheduling details and supporting research](docs/TECHNICAL_NOTES.md).
