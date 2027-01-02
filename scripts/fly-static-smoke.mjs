@@ -256,8 +256,8 @@ try {
  assert.equal(result.stats.today,5);assert.equal(result.stats.todayCorrect,4);assert.equal(result.stats.weak,1);
  assert.equal(result.stats.coverageRemaining,0);assert.equal(result.stored.reviews.length,2);assert.notEqual(result.stored.card.due,futureBefore);
  await cp.getByRole('button',{name:'Settings',exact:true}).click();await cp.getByRole('tab',{name:'progress',exact:true}).click();
- await cp.getByText('4/5 correct on first attempt today',{exact:true}).waitFor();
- await cp.getByText('5/5 graded at least once · 5/5 graded today',{exact:true}).waitFor();
+ await cp.getByText('4/5 correct on first recall today',{exact:true}).waitFor();
+ await cp.getByText('5/5 graded · 5/5 today',{exact:true}).waitFor();
  await cp.screenshot({path:'screenshots/coverage-progress-390.png'});
  assert.equal(await cp.locator('#hub-body').evaluate(el=>el.scrollWidth>el.clientWidth),false);
  await coverageCtx.close();console.log('PASS global due pass, weak card retry after untouched cards, future-card coverage, persistent coverage, honest first-attempt metrics');
