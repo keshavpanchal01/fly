@@ -22,6 +22,7 @@
             retention: 0.9,
             curveRaf: null,
             forecastCardId: null,
+            curveBackStackId: null,
             deletedStackIds: [],
             deletedCardIds: [],
             userTouched: false,
@@ -318,6 +319,7 @@
             if (view === 'revise' && stackId) startRevise(stackId);
             else {state.revisingStackId=null;state.reviseMode=null;}
             renderView();
+            document.getElementById('main-view').scrollTop=0;
         }
 
         function renderView() {
@@ -933,6 +935,7 @@
         function startReviewPass(mode,stackId=null){
             startRevise(stackId,mode);
             renderView();
+            document.getElementById('main-view').scrollTop=0;
         }
 
         function reviseSessionTemplate() {
@@ -1099,12 +1102,17 @@
         }
 
         function switchHubTab(tab) {
+            const previousTab = state.hubTab;
+            const nestedTrigger = document.getElementById("hub-body")?.contains(document.activeElement);
             if (state.hubTab === "curve") stopCurvePlayback();
             state.hubTab = tab;
+            if(tab!=="curve")state.curveBackStackId=null;
+            const parent = tab === "curve" ? "progress" : tab === "account" ? "settings" : tab;
+            document.getElementById("hub-body")?.setAttribute("aria-labelledby","hub-tab-"+parent);
             if (tab !== 'library') state.selectedStackId = null;
 
             document.querySelectorAll('.hub-tab').forEach(btn => {
-                const active = btn.getAttribute('data-hub-tab') === tab;
+                const active = btn.getAttribute('data-hub-tab') === parent;
                 btn.setAttribute('aria-selected', active ? 'true' : 'false');
                 btn.tabIndex = active ? 0 : -1;
                 btn.className = active
@@ -1114,6 +1122,15 @@
 
             renderHubBody();
             resetHubScroll();
+            if(nestedTrigger){
+                const dest=(tab==="curve"||tab==="account")?document.querySelector("[data-hub-back]"):
+                    document.querySelector('[data-hub-open="'+previousTab+'"]')||document.getElementById("hub-tab-"+parent);
+                dest?.focus({preventScroll:true});
+            }
+        }
+
+        function hubBackHTML(parent,label){
+            return `<button type="button" data-hub-back data-action="switchHubTab" data-arg="${parent}" aria-label="Back to ${label.toLowerCase()}" class="inline-flex items-center gap-1.5 min-h-[44px] text-xs text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white mb-2"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>${label}</button>`;
         }
 
         function resetHubScroll() {
@@ -1130,11 +1147,11 @@
             } else if (state.hubTab === 'progress') {
                 body.innerHTML = hubProgressHTML();
             } else if (state.hubTab === 'curve') {
-                body.innerHTML = hubCurveHTML();
+                body.innerHTML = (state.curveBackStackId?`<button type="button" data-hub-back data-action="returnCurveToLibrary" aria-label="Back to library" class="inline-flex items-center gap-1.5 min-h-[44px] text-xs text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white mb-2"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>Library</button>`:hubBackHTML("progress","Progress"))+hubCurveHTML();
                 const curveCanvas = document.getElementById("curve-canvas");
                 requestAnimationFrame(() => { if (curveCanvas === document.getElementById("curve-canvas") && state.hubTab === "curve") drawCurve(); });
             } else if (state.hubTab === 'account') {
-                body.innerHTML = hubAccountHTML();
+                body.innerHTML = hubBackHTML("settings","Settings")+hubAccountHTML();
             } else {
                 body.innerHTML = hubSettingsHTML();
             }
@@ -1309,10 +1326,11 @@
             }
             return `
                 <div class="grid grid-cols-2 gap-3 sm:gap-4">
-                    ${[['Due now',dueNow],['Overdue',overdue],['Later today',later],['Review target',Math.round(state.retention*100)+'%'],['Ungraded',s.ungraded],['Need practice',s.weak]].map(([label,count])=>`
+                    ${[['Due',dueNow+overdue],['Later today',later],['Ungraded',s.ungraded],['Need practice',s.weak]].map(([label,count])=>`
                         <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
                             <p class="font-display font-bold text-3xl">${count}</p>
                             <p class="text-xs text-slate-500 mt-1" ${label==='Need practice'?'title="Again/Hard (latest or first today), or learning."':''}>${label}</p>
+                            ${label==='Due'&&overdue?`<p class="text-xs text-amber-600 dark:text-amber-400 mt-1">${overdue} overdue</p>`:''}
                         </div>`).join('')}
                     <div class="col-span-2 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80 space-y-2">
                         <p class="text-sm font-semibold">Coverage</p>
@@ -1325,6 +1343,7 @@
                         <p class="text-sm font-semibold" title="Latest spaced attempt per card">Latest spaced recall</p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">${s.spacedCorrect}/${s.spacedCount} correct · ${Math.round(s.spacedPredicted*100/s.spacedCount)}% predicted · ${s.spacedCount}/${s.total} tested</p>
                     </div>`:''}
+                    <button type="button" data-hub-open="curve" data-action="switchHubTab" data-arg="curve" class="col-span-2 w-full min-h-[44px] px-4 py-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-sm font-medium flex items-center justify-between gap-2 text-left">Recall curve<i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i></button>
                 </div>
             `;
         }
@@ -1365,8 +1384,10 @@
         function hubCurveHTML() {
             const target = curvePlayer.target ?? state.retention;
             const horizon = curvePlayer.horizon;
+            const forecast=personalForecastHTML();
             return `
                 <div class="space-y-3">
+                    ${forecast?`<div id="fly-personal-forecast">${forecast}</div>`:''}
                     <section aria-labelledby="curve-title" class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
                         <div>
                             <h2 id="curve-title" class="text-sm font-semibold text-slate-900 dark:text-slate-100">Forgetting curve</h2>
@@ -1420,7 +1441,6 @@
                             <p class="mt-2 leading-relaxed"><a class="underline" href="https://github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm/0eb4a73e143e81ab9b1fea6c6f8e431762902956" target="_blank" rel="noopener noreferrer">FSRS model</a> · <a class="underline" href="https://pubmed.ncbi.nlm.nih.gov/19076480/" target="_blank" rel="noopener noreferrer">Spacing (Cepeda et al., 2008)</a> · <a class="underline" href="https://pubmed.ncbi.nlm.nih.gov/16507066/" target="_blank" rel="noopener noreferrer">Retrieval practice (Roediger &amp; Karpicke, 2006)</a></p>
                         </details>
                     </section>
-                    <div id="fly-personal-forecast">${personalForecastHTML()}</div>
                 </div>
             `;
         }
@@ -1474,24 +1494,34 @@
             `;
         }
 
+
         function hubSettingsHTML() {
-            const dark = document.documentElement.classList.contains('dark');
+            const dark=document.documentElement.classList.contains('dark');
+            const auth=window.flyAuth||{phase:'loading'};
+            const accountStatus=auth.phase==='ready'?(auth.username?'@'+esc(auth.username):'Signed in'):auth.phase==='needs_username'?'Set username':auth.phase==='loading'?'…':'Sign in';
             return `
                 <div class="space-y-3">
-                    <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between shadow-sm">
-                        <span class="text-sm font-medium lowercase">dark mode</span>
-                        <button type="button" data-action="toggleTheme" aria-pressed="${dark}" class="min-w-[64px] min-h-[44px] px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-white/[0.08] text-xs font-semibold lowercase transition-colors">${dark ? 'on' : 'off'}</button>
+                    <button type="button" data-hub-open="account" data-action="switchHubTab" data-arg="account" class="w-full min-h-[44px] px-4 py-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-sm font-medium flex items-center justify-between gap-3 text-left">
+                        <span>Account</span><span class="flex items-center justify-end gap-2 min-w-0 text-xs text-slate-500"><span class="truncate">${accountStatus}</span><i data-lucide="chevron-right" class="w-4 h-4 flex-shrink-0"></i></span>
+                    </button>
+                    <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] space-y-3">
+                        <div class="space-y-2">
+                            <label for="fly-retention" class="text-sm font-medium">Recall target</label>
+                            <select id="fly-retention" title="Future reviews only; existing due dates unchanged." aria-description="Future reviews only; existing due dates unchanged." class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs">
+                                <option value="0.9" ${state.retention===0.9?'selected':''}>90% · Recommended</option>
+                                <option value="0.95" ${state.retention===0.95?'selected':''}>95% · Higher workload</option>
+                            </select>
+                        </div>
+                        <div class="pt-3 border-t border-slate-200/80 dark:border-slate-700 flex items-center justify-between">
+                            <span class="text-sm font-medium lowercase">dark mode</span>
+                            <button type="button" data-action="toggleTheme" aria-pressed="${dark}" class="min-w-[64px] min-h-[44px] px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-white/[0.08] text-xs font-semibold lowercase transition-colors">${dark?'on':'off'}</button>
+                        </div>
                     </div>
-
                     <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] space-y-2">
-                        <label for="fly-retention" class="text-sm font-medium">Recall target</label>
-                        <select id="fly-retention" title="Future reviews only; existing due dates unchanged." aria-description="Future reviews only; existing due dates unchanged." class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs">
-                            <option value="0.9" ${state.retention===0.9?'selected':''}>90% · Recommended</option>
-                            <option value="0.95" ${state.retention===0.95?'selected':''}>95% · Higher workload</option>
-                        </select>
+                        <p class="text-sm font-medium">Backups</p>
+                        <button type="button" data-action="downloadBackup" class="w-full min-h-[44px] py-2.5 rounded-xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold">Download study backup</button>
+                        <label class="block text-center w-full min-h-[44px] py-2.5 rounded-xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold cursor-pointer">Import study backup<input id="fly-import-backup" type="file" accept=".json,application/json" class="sr-only"></label>
                     </div>
-                    <button type="button" data-action="downloadBackup" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold">Download study backup</button>
-                    <label class="block text-center w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold cursor-pointer">Import study backup<input id="fly-import-backup" type="file" accept=".json,application/json" class="sr-only"></label>
                     <button type="button" data-action="openResetConfirmDialog" class="w-full py-3.5 rounded-2xl border border-red-200/80 dark:border-red-900/50 text-red-600 dark:text-red-400 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
                         Reset Data
                     </button>
@@ -2013,7 +2043,7 @@
             mutationVersion++;
             state.syncing = false;
             if (!document.getElementById('dialog-overlay').classList.contains('hidden')) closeDialog();
-            state.selectedStackId = null; state.revisingStackId = null; state.reviseMode = null;
+            state.selectedStackId = null; state.curveBackStackId=null; state.revisingStackId = null; state.reviseMode = null;
             state.reviseQueue = []; state.reviseIndex = 0; state.flipped = false;
             loadData();
             if (state.pendingSeed && (window.flyAuth?.localOnly || !userId)) seedSampleData();
@@ -2193,7 +2223,7 @@
                 const dialog = document.getElementById('dialog-overlay'), hub = document.getElementById('hub-overlay');
                 const layer = !dialog.classList.contains('hidden') ? document.getElementById('dialog-box') : !hub.classList.contains('hidden') ? document.getElementById('hub-sheet') : null;
                 if (e.key === 'Tab' && layer) {
-                    const items = [...layer.querySelectorAll('button,input,textarea,a[href],[tabindex="0"]')].filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+                    const items = [...layer.querySelectorAll('button,input,textarea,select,summary,a[href],[tabindex="0"]')].filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
                     if (items.length) {
                         const first = items[0], last = items.at(-1);
                         if (e.shiftKey && (document.activeElement === first || !layer.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
@@ -2237,7 +2267,7 @@
                 saveEdit: (v) => saveEdit(safeId(v)), deleteCard: (v) => deleteCard(safeId(v)),
                 confirmDeleteCard: (v) => confirmDeleteCard(safeId(v)),
                 openDeleteStackDialog: (v) => openDeleteStackDialog(safeId(v)),
-                deleteStack: (v) => deleteStack(safeId(v)), viewCardCurve: (v) => {state.forecastCardId=safeId(v);switchHubTab("curve");requestAnimationFrame(()=>document.getElementById("fly-personal-forecast")?.scrollIntoView({block:"start"}));}, toggleCurvePlayback, restartCurve: () => startCurvePlayback(true),
+                deleteStack: (v) => deleteStack(safeId(v)), viewCardCurve: (v) => {state.forecastCardId=safeId(v);state.curveBackStackId=state.selectedStackId;switchHubTab("curve");}, returnCurveToLibrary:()=>{const stack=state.curveBackStackId;switchHubTab("library");if(state.stacks.some(s=>s.id===stack)){state.selectedStackId=stack;renderHubBody();resetHubScroll();document.querySelector("#hub-body button")?.focus({preventScroll:true});}}, toggleCurvePlayback, restartCurve: () => startCurvePlayback(true),
                 flySignInGoogle, flySignOut, flySubmitUsername, toggleTheme,
                 openResetConfirmDialog, confirmResetData, downloadBackup
             };

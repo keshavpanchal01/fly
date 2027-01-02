@@ -39,6 +39,23 @@ try {
    const {c,p}=await open(w,h,w===320?'/fly/':'/');
    await checkSize(p,w);
    await p.screenshot({path:'screenshots/fly-'+w+'.png'});
+
+   assert.equal(await p.locator('header nav button').count(),3);
+   if(w===390){
+     await p.getByRole('button',{name:'Library',exact:true}).click();
+     assert.equal(await p.getByRole('tab').count(),3);
+     const library=p.getByRole('tab',{name:'library',exact:true});
+     await library.focus();await library.press('End');
+     assert.equal(await p.getByRole('tab',{name:'settings',exact:true}).getAttribute('aria-selected'),'true');
+     await p.getByRole('tab',{name:'settings',exact:true}).press('Home');
+     assert.equal(await library.getAttribute('aria-selected'),'true');
+     await p.keyboard.press('Escape');await p.locator('#hub-overlay').waitFor({state:'hidden'});
+     assert.equal(await p.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Library');
+     await p.getByRole('button',{name:'Progress',exact:true}).click();
+     assert.equal(await p.getByRole('tab',{name:'progress',exact:true}).getAttribute('aria-selected'),'true');
+     await p.keyboard.press('Escape');await p.locator('#hub-overlay').waitFor({state:'hidden'});
+   }
+
    await p.getByRole('button',{name:'CREATE',exact:true}).click();
    await p.locator('#card-q').fill('Draft '+w);
    await p.locator('#card-a').fill('Answer');
@@ -51,18 +68,22 @@ try {
      assert.equal(await p.getByText('Latest spaced recall',{exact:true}).count(),0);
      assert.equal(await p.getByText('No graded long-term reviews yet.',{exact:true}).count(),0);
      assert.equal(await p.locator('#hub-body').getByText(/Need practice: Again/).count(),0);
-     await p.getByRole('tab',{name:'account',exact:true}).click();
+     await p.getByRole('tab',{name:'settings',exact:true}).click();await p.getByRole('button',{name:/^Account/}).click();
      await p.getByRole('button',{name:'sign in with Google',exact:true}).waitFor();
+     assert.equal(await p.getByRole('tab',{name:'settings',exact:true}).getAttribute('aria-selected'),'true');
+     assert.equal(await p.getByRole('tab',{name:'account',exact:true}).count(),0);
      assert.equal(await p.getByText('Separate browser profile; no cloud sync.',{exact:true}).count(),0);
      assert.ok((await p.locator('#fly-username').getAttribute('title')).includes('no cloud sync'));
-     await p.getByRole('tab',{name:'settings',exact:true}).click();
+     await p.getByRole('button',{name:'Back to settings',exact:true}).click();
      assert.equal(await p.getByText('Future reviews only; due dates unchanged.',{exact:true}).count(),0);
      assert.ok((await p.locator('#fly-retention').getAttribute('title')).includes('due dates unchanged'));
    }
 
-   await p.getByRole('tab',{name:'curve',exact:true}).click();
+   await p.getByRole('tab',{name:'progress',exact:true}).click();await p.getByRole('button',{name:'Recall curve',exact:true}).click();
    await p.locator('#curve-canvas').waitFor();
-   if(w===390){assert.equal(await p.getByText('Available after learning steps.',{exact:true}).count(),0);assert.equal(await p.getByText('Simulation only; your schedule is unchanged.',{exact:true}).count(),0);assert.ok((await p.locator('#curve-target').getAttribute('title')).includes('actual review dates'));}
+   assert.equal(await p.getByRole('tab',{name:'progress',exact:true}).getAttribute('aria-selected'),'true');
+   assert.equal(await p.getByRole('tab',{name:'curve',exact:true}).count(),0);
+   if(w===390){await p.getByRole('button',{name:'Back to progress',exact:true}).click();await p.getByRole('button',{name:'Recall curve',exact:true}).click();await p.locator('#curve-canvas').waitFor();assert.equal(await p.getByText('Available after learning steps.',{exact:true}).count(),0);assert.equal(await p.getByText('Simulation only; your schedule is unchanged.',{exact:true}).count(),0);assert.ok((await p.locator('#curve-target').getAttribute('title')).includes('actual review dates'));}
    await p.waitForFunction(()=>document.getElementById('curve-status').textContent.includes('Day 30'));
    assert.equal(await p.locator('#curve-play').innerText(),'Play');
    assert.equal(await p.locator('#curve-timeline').inputValue(),'1000');
@@ -126,7 +147,7 @@ try {
    await p.getByRole('tab',{name:'settings',exact:true}).click();
    assert.equal(await p.evaluate(()=>state.curveRaf===null&&curvePlayer.playing===false),true,'curve cancels after leaving');
    await p.locator('button[data-action="toggleTheme"]').click();
-   if(w===390){await p.getByRole('tab',{name:'curve',exact:true}).click();await p.waitForFunction(()=>document.getElementById('curve-status').textContent.startsWith('Day'));await p.screenshot({path:'screenshots/curve-dark-430.png'});await p.getByRole('tab',{name:'settings',exact:true}).click();}
+   if(w===390){await p.getByRole('tab',{name:'progress',exact:true}).click();await p.getByRole('button',{name:'Recall curve',exact:true}).click();await p.waitForFunction(()=>document.getElementById('curve-status').textContent.startsWith('Day'));await p.screenshot({path:'screenshots/curve-dark-430.png'});await p.getByRole('tab',{name:'settings',exact:true}).click();}
    assert.equal(await p.locator('html').evaluate(x=>x.classList.contains('dark')),true);
    await p.keyboard.press('Escape');await p.locator('#hub-overlay').waitFor({state:'hidden'});
    assert.equal(await p.locator('#card-q').inputValue(),'Draft '+w);
@@ -144,7 +165,7 @@ try {
  await p.waitForTimeout(400);
  let data=await p.evaluate(()=>JSON.parse(localStorage.getItem('memocurve_data_v1')));
  assert.equal(data.cards.filter(x=>x.question.includes('onerror')).length,1);
- await p.getByRole('button',{name:'Settings',exact:true}).click();
+ await p.getByRole('button',{name:'Library',exact:true}).click();
  await p.locator('#fly-library-search').fill('regression'); assert.equal(await p.locator('[data-stack-name]:visible').count(),1); await p.getByRole('button',{name:/^regression \d/}).click();
  assert.equal(await p.locator('#hub-body img').count(),0);
  await p.getByRole('button',{name:'Edit card'}).click();
@@ -221,7 +242,19 @@ try {
  timedCard=await tp.evaluate(()=>JSON.parse(localStorage.getItem('memocurve_data_v1')).cards.find(c=>c.question==='Adaptive timing'));
  assert.equal(timedCard.srs.card.state,2);assert.ok(timedCard.srs.card.scheduled_days>=1);
  assert.deepEqual(timedCard.srs.reviews.map(r=>r.rating),[1,3,3]);
- await tp.getByRole('button',{name:'Settings',exact:true}).click();await tp.getByRole('tab',{name:'curve',exact:true}).click();
+
+ await tp.getByRole('button',{name:'Library',exact:true}).click();
+ await tp.getByRole('button',{name:/^adaptive tests/}).click();
+ await tp.getByRole('button',{name:'Recall forecast',exact:true}).click();
+ await tp.locator('#fly-forecast-card').waitFor();
+ assert.equal(await tp.locator('#fly-forecast-card').inputValue(),timedCard.id);
+ assert.ok(await tp.locator('#fly-personal-forecast').evaluate(el=>el.getBoundingClientRect().top<document.querySelector('#curve-title').getBoundingClientRect().top));
+ await tp.getByRole('button',{name:'Back to library',exact:true}).click();
+ assert.equal(await tp.evaluate(()=>state.selectedStackId),timedCard.stackId);
+ await tp.getByText('Adaptive timing',{exact:true}).waitFor();
+ await tp.keyboard.press('Escape');await tp.locator('#hub-overlay').waitFor({state:'hidden'});
+
+ await tp.getByRole('button',{name:'Settings',exact:true}).click();await tp.getByRole('tab',{name:'progress',exact:true}).click();await tp.getByRole('button',{name:'Recall curve',exact:true}).click();
  await tp.locator('#fly-forecast-card').waitFor();await tp.locator('#fly-personal-forecast').scrollIntoViewIfNeeded();
  assert.equal(await tp.locator('#fly-forecast-card').inputValue(),timedCard.id);assert.ok(await tp.getByText('Estimated recall now').isVisible());
  await tp.screenshot({path:'screenshots/fsrs-forecast-320.png'});
@@ -251,6 +284,8 @@ try {
  await cp.waitForFunction(()=>state.reviseIndex===1);
  await cp.getByRole('button',{name:'stacks',exact:true}).click();
  await cp.clock.setFixedTime(new Date(ct.getTime()+600000));
+ await cp.getByRole('button',{name:'back',exact:true}).click();
+ await cp.getByRole('button',{name:'REVISE',exact:true}).click();
  await cp.getByRole('button',{name:/Review all due 4/}).click();
  const plan=await cp.evaluate(()=>state.reviseQueue.map(c=>c.id));
  assert.equal(plan.length,4);assert.equal(plan.at(-1),firstId);assert.equal(new Set(plan).size,4);
