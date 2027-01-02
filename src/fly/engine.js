@@ -612,8 +612,8 @@
                         const o = i00 * 2;
                         const o2 = (i00 + PC) * 2;
                         let alpha;
-                        if (dark) alpha = (0.05 + light * 0.2 + spec * 0.16) * edge * aerial * tooth * intro;
-                        else alpha = (0.02 + (1 - light) * 0.22) * edge * aerial * tooth * intro;
+                        if (dark) alpha = (0.055 + light * 0.24 + spec * 0.19) * edge * aerial * tooth * intro;
+                        else alpha = (0.028 + (1 - light) * 0.25) * edge * aerial * tooth * intro;
                         if (alpha < 0.012) continue;
                         ctx.beginPath();
                         ctx.moveTo(pXY[o], pXY[o + 1]);
@@ -622,14 +622,29 @@
                         ctx.lineTo(pXY[o2], pXY[o2 + 1]);
                         ctx.closePath();
                         if (dark) {
-                            const gch = Math.round(170 + light * 80);
-                            ctx.fillStyle = `rgba(${gch}, ${Math.min(255, gch + 6)}, ${Math.min(255, gch + 18)}, ${alpha})`;
+                            const gch = Math.round(158 + light * 87);
+                            ctx.fillStyle = `rgba(${gch}, ${Math.min(255, gch + 15)}, ${Math.min(255, gch + 31)}, ${alpha})`;
                         } else {
                             const s = Math.round(42 + (1 - light) * 36);
-                            ctx.fillStyle = `rgba(${s}, ${s + 8}, ${s + 20}, ${alpha})`;
+                            ctx.fillStyle = `rgba(${s}, ${s + 13}, ${s + 28}, ${alpha})`;
                         }
                         ctx.fill();
                     }
+                }
+
+                // Thin reflected highlights follow the lifted edge, not a new visual object.
+                const edgeRow=(PR-1)*PC;
+                ctx.lineWidth=0.9;
+                for(let c=0;c<PC-1;c++){
+                    const i=edgeRow+c,z=(pZ[i]+pZ[i+1])*0.5;
+                    const u=(c+0.5)/PC,edge=Math.sin(Math.PI*u);
+                    const a=clamp01((z-.025)/.24)*edge*intro*(dark?.37:.27);
+                    if(a<.015)continue;
+                    ctx.strokeStyle=dark?`rgba(215,236,255,${a})`:`rgba(255,255,255,${a})`;
+                    ctx.beginPath();
+                    ctx.moveTo(pXY[i*2],pXY[i*2+1]);
+                    ctx.lineTo(pXY[(i+1)*2],pXY[(i+1)*2+1]);
+                    ctx.stroke();
                 }
 
                 let best = 0.14;
@@ -669,7 +684,8 @@
                 const t = moving ? (now - born) / 1000 : 0;
                 const intro = moving ? ease(t / 2.4) : 1;
                 const dark = document.documentElement.classList.contains('dark');
-                const ink = dark ? '203, 213, 225' : '71, 85, 105';
+                const ink = dark ? '193, 216, 239' : '78, 105, 133';
+                const accent=dark?'145, 194, 236':'91, 136, 179';
                 inkTone = ink;
                 ctx.clearRect(0, 0, W, H);
                 ctx.lineCap = 'round';
@@ -682,8 +698,8 @@
                 ctx.scale(1, 0.55);
                 const reach = Math.max(1, Math.min(W * 0.5, 560));
                 const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
-                glow.addColorStop(0, `rgba(148, 163, 184, ${(dark ? 0.09 : 0.11) + breath * 0.05})`);
-                glow.addColorStop(1, 'rgba(148, 163, 184, 0)');
+                glow.addColorStop(0, `rgba(${accent}, ${(dark ? 0.12 : 0.12) + breath * 0.04})`);
+                glow.addColorStop(1, `rgba(${accent}, 0)`);
                 ctx.fillStyle = glow;
                 ctx.fillRect(-reach, -reach, reach * 2, reach * 2);
                 ctx.restore();
@@ -702,11 +718,12 @@
                     const base = top * 0.66;
                     const high = u => base - Math.sin(Math.PI * u) * rise + (u - 0.5) * rise * 0.5;
                     const low = u => base + 16 - Math.sin(Math.PI * u) * rise * 0.6 - (u - 0.5) * rise * 0.35;
-                    trace(high, 0, intro, ink, dark ? 0.2 : 0.18, 1);
+                    trace(high, 0, intro, accent, dark ? 0.09 : 0.07, 5);
+                    trace(high, 0, intro, ink, dark ? 0.32 : 0.26, 1.1);
                     ctx.setLineDash([2, 7]);
-                    trace(low, 0, intro, ink, dark ? 0.16 : 0.15, 1);
+                    trace(low, 0, intro, ink, dark ? 0.21 : 0.17, 1);
                     ctx.setLineDash([]);
-                    if (moving && t > 2) glide(high, ((t - 2) % 13) / 13, ink, 0.75);
+                    if (moving && t > 2) glide(high, ((t - 2) % 13) / 13, accent, 0.86);
                 }
 
                 /* Lower space: a sheet lifting off the desk. Not a path, not a plane. */
