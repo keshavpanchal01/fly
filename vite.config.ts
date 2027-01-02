@@ -179,6 +179,8 @@ export default defineConfig(({ command, isPreview }) => ({
             // manifest + head-tag middleware). Nitro v3 defaults serverDir to
             // false, so removing this silently unwires /?install=1 on deploys.
             serverDir: "./server",
+            // Keep the standalone GitHub/Cloudflare HTML working in the Nitro build as well.
+            publicAssets: [{ dir: "./public", baseURL: "/" }, { dir: "./public", baseURL: "/public" }, { dir: "./src/fly", baseURL: "/src/fly" }],
           }),
         ]
       : []),

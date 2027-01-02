@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   appNameFromHost,
-  createHeadInjector,
+  createHeadInjector as rawCreateHeadInjector,
   grokXCreatorHeadTags,
-  injectGrokPwaHead,
+  injectGrokPwaHead as rawInjectGrokPwaHead,
   isDocumentPath,
   isInstallQuery,
   publicAppHost,
@@ -20,6 +20,10 @@ import {
 import { renderInstallPage } from "./grok-pwa-plugin.mjs";
 
 const TEMPLATE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Generic scaffold tests must not inherit Fly’s actual brand or custom OG image.
+const emptyWorkspace = mkdtempSync(join(tmpdir(), "grok-pwa-fixture-"));
+const injectGrokPwaHead = (html, ctx = {}) => rawInjectGrokPwaHead(html, {cwd: emptyWorkspace, ...ctx});
+const createHeadInjector = (ctx = {}) => rawCreateHeadInjector({cwd: emptyWorkspace, ...ctx});
 
 test("injects before </head>", () => {
   const out = injectGrokPwaHead("<html><head><title>x</title></head><body></body></html>");

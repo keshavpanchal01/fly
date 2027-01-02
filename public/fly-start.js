@@ -1,0 +1,2 @@
+window.bootFly();
+window.flyRestoreGoogle();

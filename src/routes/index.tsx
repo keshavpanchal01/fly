@@ -5,6 +5,7 @@ import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { getFlyProfile, pullFlyState, pushFlyState, setFlyUsername, type FlyPayload } from "@/lib/fly-sync";
 import { flyMarkup } from "@/fly/markup";
 import engineSource from "@/fly/engine.js?raw";
+import iconsSource from "@/fly/icons.js?raw";
 
 type FlyPhase = "loading" | "signed_out" | "needs_username" | "ready";
 
@@ -178,27 +179,12 @@ function FlyMount() {
     const engineNode = document.getElementById("fly-engine");
     if (engineNode && engineNode.textContent !== engineSource) window.location.reload();
 
-    const paint = () => {
-      try {
-        window.lucide?.createIcons();
-      } catch {
-        /* icons are decorative */
-      }
-    };
-    if (window.lucide) {
-      paint();
-      return;
+    if (!window.lucide) {
+      const icons = document.createElement("script");
+      icons.textContent = iconsSource;
+      document.body.appendChild(icons);
     }
-    const existing = document.querySelector<HTMLScriptElement>("script[data-fly-lucide]");
-    if (existing) {
-      existing.addEventListener("load", paint);
-      return () => existing.removeEventListener("load", paint);
-    }
-    const script = document.createElement("script");
-    script.src = "https://unpkg.com/lucide@latest/dist/umd/lucide.min.js";
-    script.dataset.flyLucide = "1";
-    script.onload = paint;
-    document.body.appendChild(script);
+    window.lucide?.createIcons();
   }, []);
 
   useEffect(() => {

@@ -462,3 +462,9 @@
         @supports (-webkit-touch-callout: none) {
             input, textarea, select { font-size: 16px; }
         }
+/* Reliability and accessibility */
+#dialog-box:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid #64748b; outline-offset: 2px; }
+#toast { max-width: calc(100vw - 2rem); }
+#toast > div, #toast-text { white-space: normal; overflow-wrap: anywhere; }
+.revise-face p { white-space: pre-wrap; overflow-wrap: anywhere; } .hub-tab { min-height: 44px; }
+@media (prefers-reduced-motion: reduce) { .animate-fly-away, .animate-float-gentle, .animate-glide-in { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; } }

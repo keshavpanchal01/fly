@@ -63,6 +63,7 @@ function tombs(value: unknown, max: number): Tomb[] {
 export function cleanFlyPayload(input: unknown): FlyPayload | null {
   if (!input || typeof input !== "object") return null;
   const src = input as Record<string, unknown>;
+  if (!Array.isArray(src.stacks) || !Array.isArray(src.cards) || src.stacks.length > 400 || src.cards.length > 4000 || (Array.isArray(src.deletedStackIds) && src.deletedStackIds.length > 800) || (Array.isArray(src.deletedCardIds) && src.deletedCardIds.length > 8000)) return null;
   const stacks: Stack[] = [];
   for (const item of Array.isArray(src.stacks) ? src.stacks.slice(0, 400) : []) {
     if (!item || typeof item !== "object") continue;
@@ -248,20 +249,30 @@ export const pushFlyState = createServerFn({ method: "POST" })
     if (!clean || !clean.userTouched) return { ok: false as const, error: "invalid" };
     const { getSql } = await import("@/lib/db");
     const sql = await getSql();
-    const stored = await sql<{ payload: unknown }>`
-      select payload from fly_state where user_id = ${context.userId}
-    `;
-    const merged = cleanFlyPayload(mergeFlyPayload(readStoredPayload(stored[0]?.payload), clean));
-    if (!merged) return { ok: false as const, error: "invalid" };
-    const updatedAt = new Date().toISOString();
-    merged.updatedAt = updatedAt;
-    merged.userTouched = true;
-    const payload = JSON.stringify(merged);
-    await sql`
-      insert into fly_state (user_id, payload, updated_at)
-      values (${context.userId}, ${payload}::jsonb, ${updatedAt})
-      on conflict (user_id) do update
-      set payload = excluded.payload, updated_at = excluded.updated_at
-    `;
-    return { ok: true as const, updatedAt, payload: merged };
+    // A compare-and-swap retry prevents distinct simultaneous device writes from
+    // overwriting each other between the read and update. No schema change.
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const stored = await sql<{ payload: unknown; version: string }>`
+        select payload, updated_at::text as version from fly_state where user_id = ${context.userId}
+      `;
+      const merged = cleanFlyPayload(mergeFlyPayload(readStoredPayload(stored[0]?.payload), clean));
+      if (!merged) return { ok: false as const, error: "invalid" };
+      const updatedAt = new Date().toISOString();
+      merged.updatedAt = updatedAt;
+      merged.userTouched = true;
+      const payload = JSON.stringify(merged);
+      const result = stored.length
+        ? await sql`
+            update fly_state set payload = ${payload}::jsonb, updated_at = now()
+            where user_id = ${context.userId} and updated_at = ${stored[0].version}::timestamptz
+            returning user_id
+          `
+        : await sql`
+            insert into fly_state (user_id, payload, updated_at)
+            values (${context.userId}, ${payload}::jsonb, now())
+            on conflict (user_id) do nothing returning user_id
+          `;
+      if (result.length) return { ok: true as const, updatedAt, payload: merged };
+    }
+    return { ok: false as const, error: "sync busy; try again" };
   });

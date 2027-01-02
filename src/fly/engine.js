@@ -1,8 +1,11 @@
 // @ts-nocheck
         const STORAGE_KEY = 'memocurve_data_v1';
         const THEME_KEY = 'memocurve_theme';
+        let activeStorageKey = STORAGE_KEY;
+        let actionPending = false;
+        let mutationVersion = 0;
         function paintIcons() {
-            try { if (window.lucide) window.paintIcons(); } catch (_) {}
+            try { if (window.lucide) window.lucide.createIcons(); } catch (_) {}
         }
 
         const state = {
@@ -159,11 +162,12 @@
             state.deletedCardIds = [];
             state.clearedAt = null;
             saveData({ silent: true });
+            refreshVisible();
         }
 
         function loadData() {
             try {
-                const raw = localStorage.getItem(STORAGE_KEY);
+                const raw = localStorage.getItem(activeStorageKey);
                 if (raw) {
                     const parsed = JSON.parse(raw);
                     state.stacks = (Array.isArray(parsed.stacks) ? parsed.stacks : []).filter(s => s && safeId(s.id));
@@ -192,8 +196,9 @@
         }
 
         function saveData(opts) {
+            state.storageError = false;
             try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                localStorage.setItem(activeStorageKey, JSON.stringify({
                     stacks: state.stacks,
                     cards: state.cards,
                     deletedStackIds: state.deletedStackIds,
@@ -204,12 +209,15 @@
                     clearedAt: state.clearedAt
                 }));
             } catch (err) {
+                state.storageError = true;
                 console.error('Storage write error:', err);
+                toast('Storage unavailable — changes may not persist', 'alert-circle');
             }
             if (!opts || !opts.silent) scheduleCloudPush();
         }
 
         function markTouched(entity) {
+            mutationVersion++;
             const now = new Date().toISOString();
             if (entity) entity.updatedAt = now;
             state.userTouched = true;
@@ -238,7 +246,7 @@
         let toastTimeout = null;
         function toast(message, iconName = 'check') {
             const el = document.getElementById('toast');
-            document.getElementById('toast-text').textContent = message;
+            document.getElementById('toast-text').textContent = state.storageError ? 'Storage unavailable — changes may not persist' : message;
             document.getElementById('toast-icon').setAttribute('data-lucide', iconName);
             paintIcons();
             el.classList.remove('opacity-0', '-translate-y-2');
@@ -266,7 +274,13 @@
                 box.classList.remove('scale-95', 'opacity-0');
                 box.classList.add('scale-100', 'opacity-100');
             });
+            const heading = box.querySelector('h3,label');
+            if (heading) { heading.id ||= 'fly-dialog-title'; box.setAttribute('aria-labelledby', heading.id); } else box.setAttribute('aria-label','Fly dialog');
+            document.querySelector('#hub-sheet').inert = true;
+            document.querySelector('header').inert = true;
+            document.getElementById('main-view').inert = true;
             paintIcons();
+            requestAnimationFrame(() => (box.querySelector('input,textarea,button') || box).focus({preventScroll:true}));
         }
 
         function closeDialog() {
@@ -278,6 +292,10 @@
             dialogCloseTimer = setTimeout(() => {
                 overlay.classList.add('hidden');
                 overlay.classList.remove('flex');
+                document.querySelector('#hub-sheet').inert = false;
+                const hubOpen = !document.getElementById('hub-overlay').classList.contains('hidden');
+                document.querySelector('header').inert = hubOpen;
+                document.getElementById('main-view').inert = hubOpen;
                 if (lastDialogTrigger && document.contains(lastDialogTrigger)) {
                     try { lastDialogTrigger.focus({ preventScroll: true }); } catch (_) {}
                 }
@@ -285,14 +303,15 @@
         }
 
         function initTheme() {
-            if (localStorage.getItem(THEME_KEY) === 'dark') {
+            let saved = null; try { saved = localStorage.getItem(THEME_KEY); } catch (_) {}
+            if (saved === 'dark' || (!saved && matchMedia('(prefers-color-scheme: dark)').matches)) {
                 document.documentElement.classList.add('dark');
             }
         }
 
         function toggleTheme() {
             const dark = document.documentElement.classList.toggle('dark');
-            localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+            try { localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch (_) {}
             renderHubBody();
             if (state.hubTab === 'curve') drawCurve(false);
         }
@@ -319,20 +338,22 @@
         }
 
         function homeTemplate() {
+            const due = state.cards.filter(c => evaluateCard(c).status !== 'upcoming').length;
             return `
                 <div id="home-stage" class="relative flex-1 flex flex-col justify-center items-center gap-5 animate-glide-in w-full">
                     <canvas id="home-scene" class="absolute inset-0 w-full h-full pointer-events-none select-none" aria-hidden="true"></canvas>
+                    <div class="relative z-10 text-center"><h1 class="font-display font-bold text-lg sm:text-xl">Make it stick.</h1><p id="home-summary" class="mt-1 text-sm text-slate-500 dark:text-slate-400">${isPristineSeed() ? "Sample · " : ""}${due} cards to review · ${state.stacks.length} stacks</p></div>
                     <div id="home-actions" class="relative z-10 w-full max-w-5xl mx-auto grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 md:gap-6 animate-float-gentle">
                         <button
                             type="button"
-                            onclick="setView('create')"
+                            data-action="setView" data-arg="create"
                             class="fly-sheen w-full py-6 sm:py-8 lg:py-10 rounded-[1.75rem] bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-base sm:text-lg tracking-[0.14em] sm:tracking-[0.22em] border border-slate-800/60 dark:border-white fly-card fly-card-hover hover:-translate-y-1 active:scale-[0.985] transition-all duration-300"
                         >
                             CREATE
                         </button>
                         <button
                             type="button"
-                            onclick="setView('revise')"
+                            data-action="setView" data-arg="revise"
                             class="fly-sheen w-full py-6 sm:py-8 lg:py-10 rounded-[1.75rem] bg-white/85 dark:bg-white/[0.05] backdrop-blur-md text-slate-900 dark:text-white border border-slate-200/90 dark:border-white/[0.1] font-display font-bold text-base sm:text-lg tracking-[0.14em] sm:tracking-[0.22em] fly-card fly-card-hover hover:-translate-y-1 active:scale-[0.985] transition-all duration-300"
                         >
                             REVISE
@@ -371,7 +392,7 @@
             }));
 
             function measure() {
-                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
                 W = stage.clientWidth;
                 H = stage.clientHeight;
                 top = actions.offsetTop;
@@ -698,8 +719,11 @@
                 drawLower(now, intro, dark, moving);
             }
 
+            let lastFrame = 0;
             function loop(now) {
                 raf = requestAnimationFrame(loop);
+                if (document.hidden || now - lastFrame < 1000 / 30) return;
+                lastFrame = now;
                 /* Rest while the hub covers the page */
                 if (!document.getElementById('hub-overlay').classList.contains('hidden')) return;
                 draw(now);
@@ -732,7 +756,7 @@
         function createTemplate() {
             return `
                 <div class="flex-1 flex flex-col animate-glide-in w-full max-w-4xl mx-auto">
-                    <button type="button" onclick="setView('home')" class="self-start inline-flex items-center gap-1.5 min-h-[44px] -mt-3 mb-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
+                    <button type="button" data-action="setView" data-arg="home" class="self-start inline-flex items-center gap-1.5 min-h-[44px] -mt-3 mb-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
                         <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> back
                     </button>
 
@@ -740,7 +764,7 @@
                         <div class="space-y-2 min-w-0">
                             <label for="card-q" class="block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">question</label>
                             <textarea
-                                id="card-q"
+                                id="card-q" maxlength="20000"
                                 rows="4"
                                 placeholder="front of card..."
                                 class="w-full bg-slate-50/80 dark:bg-black/20 border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3.5 text-sm leading-relaxed focus:outline-none focus:border-slate-400 dark:focus:border-white/30 transition-colors resize-none md:min-h-[12rem]"
@@ -750,7 +774,7 @@
                         <div class="space-y-2 min-w-0">
                             <label for="card-a" class="block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">answer</label>
                             <textarea
-                                id="card-a"
+                                id="card-a" maxlength="20000"
                                 rows="4"
                                 placeholder="back of card..."
                                 class="w-full bg-slate-50/80 dark:bg-black/20 border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3.5 text-sm leading-relaxed focus:outline-none focus:border-slate-400 dark:focus:border-white/30 transition-colors resize-none md:min-h-[12rem]"
@@ -759,7 +783,7 @@
 
                         <button
                             type="button"
-                            onclick="openSaveStackDialog()"
+                            data-action="openSaveStackDialog"
                             class="fly-sheen w-full md:col-span-2 py-4 rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-sm tracking-[0.18em] fly-card hover:-translate-y-0.5 active:scale-[0.985] transition-all"
                         >
                             SAVE
@@ -781,7 +805,7 @@
                 const id = safeId(s.id);
                 if (!id) return '';
                 return `
-                <button type="button" onclick="saveCardToStack('${id}')" class="w-full min-h-[44px] px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200/70 dark:border-slate-700 text-sm font-medium flex items-center justify-between gap-3 text-left transition-colors">
+                <button type="button" data-action="saveCardToStack" data-arg="${id}" class="w-full min-h-[44px] px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200/70 dark:border-slate-700 text-sm font-medium flex items-center justify-between gap-3 text-left transition-colors">
                     <span class="min-w-0 break-words">${esc(s.name)}</span>
                     <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 flex-shrink-0"></i>
                 </button>
@@ -792,23 +816,26 @@
                 <div class="space-y-4">
                     <div class="flex items-center justify-between gap-3">
                         <h3 class="font-display font-bold text-sm lowercase">select stack</h3>
-                        <button type="button" onclick="closeDialog()" aria-label="Close dialog" class="w-11 h-11 -my-2 -mr-2 flex-shrink-0 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+                        <button type="button" data-action="closeDialog" aria-label="Close dialog" class="w-11 h-11 -my-2 -mr-2 flex-shrink-0 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
                     </div>
                     <div class="space-y-2 max-h-44 overflow-y-auto no-scrollbar">${existing}</div>
                     <div class="pt-3 border-t border-slate-100 dark:border-slate-700 space-y-2">
-                        <input id="new-stack-name" type="text" placeholder="new subject stack..." class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
-                        <button type="button" onclick="createStackAndSave()" class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">create & save</button>
+                        <input id="new-stack-name" aria-label="New subject stack" maxlength="200" type="text" placeholder="new subject stack..." class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
+                        <button type="button" data-action="createStackAndSave" class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">create & save</button>
                     </div>
                 </div>
             `);
         }
 
         function createStackAndSave() {
+            if (actionPending) return;
             const name = document.getElementById('new-stack-name')?.value.trim().toLowerCase() || '';
             if (!name) {
                 toast('enter a stack name', 'alert-circle');
                 return;
             }
+            const existing = state.stacks.find(s => s.name.toLowerCase() === name);
+            if (existing) { saveCardToStack(existing.id); return; }
             const stack = { id: newId('stk_'), name, createdAt: todayISO() };
             markTouched(stack);
             state.stacks.push(stack);
@@ -816,10 +843,13 @@
         }
 
         function saveCardToStack(stackId) {
+            if (actionPending || !state.stacks.some(s => s.id === stackId)) return;
             const q = document.getElementById('card-q')?.value.trim() || '';
             const a = document.getElementById('card-a')?.value.trim() || '';
             if (!q || !a) return;
 
+            actionPending = true;
+            const owner = activeStorageKey;
             const card = {
                 id: newId('crd_'),
                 stackId,
@@ -837,8 +867,10 @@
             const box = document.getElementById('create-card-box');
             if (box) box.classList.add('animate-fly-away');
             setTimeout(() => {
+                actionPending = false;
+                if (owner !== activeStorageKey) return;
                 toast('saved');
-                renderView();
+                if (state.view === 'create') renderView();
             }, 300);
         }
 
@@ -848,7 +880,7 @@
                 if (!id) return '';
                 const dueCount = state.cards.filter(c => c.stackId === stk.id && ['due', 'overdue'].includes(evaluateCard(c).status)).length;
                 return `
-                    <button type="button" onclick="setView('revise', '${id}')" class="w-full min-w-0 bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 fly-card flex items-center justify-between gap-3 text-left hover:-translate-y-0.5 transition-all">
+                    <button type="button" data-action="setView" data-arg="revise" data-stack="${id}" class="w-full min-w-0 bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 fly-card flex items-center justify-between gap-3 text-left hover:-translate-y-0.5 transition-all">
                         <span class="font-display font-semibold text-sm min-w-0 break-words">${esc(stk.name)}</span>
                         <span class="text-xs flex-shrink-0 ${dueCount > 0 ? 'font-bold text-slate-900 dark:text-white' : 'text-slate-400'}">${dueCount} due</span>
                     </button>
@@ -857,7 +889,7 @@
 
             return `
                 <div class="flex-1 flex flex-col animate-glide-in w-full max-w-5xl mx-auto">
-                    <button type="button" onclick="setView('home')" class="self-start inline-flex items-center gap-1.5 min-h-[44px] -mt-3 mb-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
+                    <button type="button" data-action="setView" data-arg="home" class="self-start inline-flex items-center gap-1.5 min-h-[44px] -mt-3 mb-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
                         <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> back
                     </button>
                     <h2 class="font-display font-bold text-base lowercase mb-4">choose stack</h2>
@@ -889,7 +921,7 @@
                             <i data-lucide="check" class="w-5 h-5"></i>
                         </div>
                         <p class="font-display font-bold text-base lowercase">session complete</p>
-                        <button type="button" onclick="setView('home')" class="min-h-[44px] min-w-[120px] px-7 py-3 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">done</button>
+                        <button type="button" data-action="setView" data-arg="home" class="min-h-[44px] min-w-[120px] px-7 py-3 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">done</button>
                     </div>
                 `;
             }
@@ -901,20 +933,20 @@
             return `
                 <div class="revise-layout flex-1 flex flex-col w-full max-w-4xl mx-auto min-h-0">
                     <div class="revise-topbar flex items-center justify-between gap-3 text-xs text-slate-400 mb-5">
-                        <button type="button" onclick="setView('revise')" class="inline-flex items-center justify-center gap-1 min-h-[44px] -my-3 px-1 hover:text-slate-900 dark:hover:text-white">
+                        <button type="button" data-action="setView" data-arg="revise" class="inline-flex items-center justify-center gap-1 min-h-[44px] -my-3 px-1 hover:text-slate-900 dark:hover:text-white">
                             <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> stacks
                         </button>
                         <span class="flex-shrink-0">${left} left · ${ev.countdown}</span>
                     </div>
 
-                    <div id="revise-card" role="button" tabindex="0" aria-label="Flashcard: ${esc(card.question)}" onclick="toggleFlip()" class="revise-card perspective-1200 w-full h-80 my-auto cursor-pointer animate-glide-in rounded-3xl">
+                    <div id="revise-card" role="button" tabindex="0" aria-label="Flashcard: ${esc(card.question)}" aria-pressed="false" data-action="toggleFlip" class="revise-card perspective-1200 w-full h-80 my-auto cursor-pointer animate-glide-in rounded-3xl">
                         <div id="revise-card-inner" class="relative w-full h-full transform-style-3d ${state.flipped ? 'rotate-y-180' : ''}">
                             <div class="revise-face absolute inset-0 backface-hidden overflow-hidden bg-white dark:bg-slate-800 rounded-3xl p-7 border border-slate-200/80 dark:border-slate-700/80 fly-card flex flex-col justify-between gap-3">
                                 <span class="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400 flex-shrink-0">question</span>
                                 <p class="font-display font-semibold text-xl text-center leading-snug my-auto min-h-0 overflow-y-auto break-words w-full no-scrollbar">${esc(card.question)}</p>
                                 <span class="text-[11px] text-slate-400 text-center flex-shrink-0">tap to flip</span>
                             </div>
-                            <div class="revise-face absolute inset-0 backface-hidden rotate-y-180 overflow-hidden bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-3xl p-7 fly-card flex flex-col justify-between gap-3">
+                            <div aria-hidden="true" class="revise-face absolute inset-0 backface-hidden rotate-y-180 overflow-hidden bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-3xl p-7 fly-card flex flex-col justify-between gap-3">
                                 <span class="text-[10px] font-semibold uppercase tracking-[0.2em] opacity-60 flex-shrink-0">answer</span>
                                 <p class="text-base text-center leading-relaxed my-auto min-h-0 overflow-y-auto break-words w-full no-scrollbar">${esc(card.answer)}</p>
                                 <span class="text-[11px] opacity-60 text-center flex-shrink-0">tap to flip</span>
@@ -924,7 +956,7 @@
 
                     <button
                         type="button"
-                        onclick="markRevised()"
+                        data-action="markRevised"
                         class="revise-mark-btn mt-6 w-full py-4 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-display font-bold text-sm tracking-[0.14em] fly-card hover:-translate-y-0.5 active:scale-[0.99] transition-all"
                     >
                         MARK REVISED
@@ -937,11 +969,16 @@
             state.flipped = !state.flipped;
             const inner = document.getElementById('revise-card-inner');
             if (inner) inner.classList.toggle('rotate-y-180', state.flipped);
+            const card = state.reviseQueue[state.reviseIndex]; const el = document.getElementById('revise-card');
+            if (el && card) { el.setAttribute('aria-pressed',String(state.flipped)); el.setAttribute('aria-label',(state.flipped ? 'Answer: ' + card.answer : 'Question: ' + card.question) + '. Activate to flip.'); }
+            if (inner) { inner.children[0].setAttribute('aria-hidden', String(state.flipped)); inner.children[1].setAttribute('aria-hidden',String(!state.flipped)); }
         }
 
         function markRevised() {
-            const card = state.reviseQueue[state.reviseIndex];
-            if (!card) return;
+            const card = state.cards.find(c => c.id === state.reviseQueue[state.reviseIndex]?.id);
+            if (!card || actionPending) return;
+            actionPending = true;
+            const owner = activeStorageKey, index = state.reviseIndex, stack = state.revisingStackId;
             const ev = evaluateCard(card);
             const milestone = ev.actionableMilestone;
 
@@ -949,6 +986,8 @@
             if (el) el.classList.add('animate-fly-away');
 
             setTimeout(() => {
+                actionPending = false;
+                if (owner !== activeStorageKey || !state.cards.includes(card)) return;
                 if (milestone !== null && !card.completedMilestones.includes(milestone)) {
                     card.completedMilestones.push(milestone);
                     card.history.push({ milestone, completedAt: todayISO() });
@@ -956,6 +995,7 @@
                 markTouched(card);
                 saveData();
 
+                if (state.view !== 'revise' || state.revisingStackId !== stack || state.reviseIndex !== index) return;
                 const updated = evaluateCard(card);
                 if (updated.status !== 'due' && updated.status !== 'overdue') {
                     state.reviseIndex += 1;
@@ -982,7 +1022,10 @@
                 sheet.classList.remove('translate-y-5', 'opacity-0');
                 sheet.classList.add('translate-y-0', 'opacity-100');
             });
+            document.querySelector('header').inert = true;
+            document.getElementById('main-view').inert = true;
             switchHubTab(tab);
+            requestAnimationFrame(() => sheet.querySelector('button').focus({preventScroll:true}));
         }
 
         function closeHub() {
@@ -998,7 +1041,9 @@
             hubCloseTimer = setTimeout(() => {
                 overlay.classList.add('hidden');
                 overlay.classList.remove('flex');
-                renderView();
+                document.querySelector('header').inert = false;
+                document.getElementById('main-view').inert = false;
+                refreshVisible();
                 if (lastHubTrigger && document.contains(lastHubTrigger)) {
                     try { lastHubTrigger.focus({ preventScroll: true }); } catch (_) {}
                 }
@@ -1016,6 +1061,7 @@
             document.querySelectorAll('.hub-tab').forEach(btn => {
                 const active = btn.getAttribute('data-hub-tab') === tab;
                 btn.setAttribute('aria-selected', active ? 'true' : 'false');
+                btn.tabIndex = active ? 0 : -1;
                 btn.className = active
                     ? 'hub-tab text-xs font-semibold py-2 px-2 sm:px-4 rounded-xl lowercase transition-colors bg-slate-900 text-white dark:bg-white dark:text-slate-900'
                     : 'hub-tab text-xs font-medium py-2 px-2 sm:px-4 rounded-xl lowercase transition-colors text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800';
@@ -1054,7 +1100,7 @@
                 return '<p class="text-xs text-slate-400 text-center py-10 lowercase">no stacks</p>';
             }
             return `
-                <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3">
+                <label for="fly-library-search" class="sr-only">Search subjects</label><input id="fly-library-search" type="search" placeholder="Search subjects" class="w-full mb-3 rounded-xl px-4 py-3 text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"><p id="fly-no-results" class="hidden text-xs text-slate-500 mb-3">No matching subjects.</p><div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3">
                     ${state.stacks.map(stk => {
                         const cards = state.cards.filter(c => c.stackId === stk.id);
                         const overdue = cards.filter(c => evaluateCard(c).status === 'overdue').length;
@@ -1064,15 +1110,15 @@
                         else if (due > 0) meta = `${due} due`;
 
                         return `
-                            <div class="w-full min-w-0 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 flex items-center hover:border-slate-400 transition-colors">
-                                <button type="button" onclick="state.selectedStackId='${safeId(stk.id)}'; renderHubBody(); resetHubScroll();" class="flex-1 self-stretch min-w-0 rounded-2xl p-4 pr-1 flex items-center justify-between gap-3 text-left">
+                            <div data-stack-name="${esc(stk.name)}" class="w-full min-w-0 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 flex items-center hover:border-slate-400 transition-colors">
+                                <button type="button" data-action="selectStack" data-arg="${safeId(stk.id)}" class="flex-1 self-stretch min-w-0 rounded-2xl p-4 pr-1 flex items-center justify-between gap-3 text-left">
                                     <span class="font-display font-semibold text-sm min-w-0 break-words">${esc(stk.name)}</span>
                                     <span class="text-xs text-slate-500 flex items-center gap-1.5 flex-shrink-0">
                                         <span>${meta}</span>
                                         <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
                                     </span>
                                 </button>
-                                <button type="button" onclick="openDeleteStackDialog('${safeId(stk.id)}')" aria-label="Delete subject ${esc(stk.name)}" title="Delete subject" class="w-11 h-11 mr-1 flex-shrink-0 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                                <button type="button" data-action="openDeleteStackDialog" data-arg="${safeId(stk.id)}" aria-label="Delete subject ${esc(stk.name)}" title="Delete subject" class="w-11 h-11 mr-1 flex-shrink-0 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
                             </div>
                         `;
                     }).join('')}
@@ -1085,7 +1131,7 @@
             const cards = state.cards.filter(c => c.stackId === stackId);
             return `
                 <div class="space-y-3">
-                    <button type="button" onclick="state.selectedStackId=null; renderHubBody(); resetHubScroll();" class="inline-flex items-center gap-1.5 min-h-[44px] text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
+                    <button type="button" data-action="selectStack" class="inline-flex items-center gap-1.5 min-h-[44px] text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
                         <i data-lucide="arrow-left" class="w-3.5 h-3.5 flex-shrink-0"></i> <span class="break-words text-left">${esc(stk ? stk.name : 'library')}</span>
                     </button>
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1100,8 +1146,8 @@
                                 <div class="flex items-center justify-between gap-2">
                                     <span class="text-xs font-medium ${color}">${ev.countdown}</span>
                                     <div class="flex items-center gap-1 flex-shrink-0 -my-3 -mr-2">
-                                        <button type="button" onclick="openEditDialog('${safeId(card.id)}')" aria-label="Edit card" class="w-11 h-11 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
-                                        <button type="button" onclick="deleteCard('${safeId(card.id)}')" aria-label="Delete card" class="w-11 h-11 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                                        <button type="button" data-action="openEditDialog" data-arg="${safeId(card.id)}" aria-label="Edit card" class="w-11 h-11 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
+                                        <button type="button" data-action="deleteCard" data-arg="${safeId(card.id)}" aria-label="Delete card" class="w-11 h-11 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
                                     </div>
                                 </div>
                                 <p class="text-sm font-medium break-words">${esc(card.question)}</p>
@@ -1120,11 +1166,11 @@
             openDialog(`
                 <div class="space-y-3">
                     <h3 class="font-display font-bold text-sm lowercase">edit card</h3>
-                    <textarea id="edit-q" rows="3" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm">${esc(card.question)}</textarea>
-                    <textarea id="edit-a" rows="3" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm">${esc(card.answer)}</textarea>
+                    <textarea id="edit-q" aria-label="Question" maxlength="20000" rows="3" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm">${esc(card.question)}</textarea>
+                    <textarea id="edit-a" aria-label="Answer" maxlength="20000" rows="3" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm">${esc(card.answer)}</textarea>
                     <div class="flex justify-end gap-2">
-                        <button type="button" onclick="closeDialog()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs bg-slate-100 dark:bg-slate-700 lowercase">cancel</button>
-                        <button type="button" onclick="saveEdit('${safeId(card.id)}')" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white dark:bg-white dark:text-slate-900 lowercase">save</button>
+                        <button type="button" data-action="closeDialog" class="min-h-[44px] px-4 py-2 rounded-xl text-xs bg-slate-100 dark:bg-slate-700 lowercase">cancel</button>
+                        <button type="button" data-action="saveEdit" data-arg="${safeId(card.id)}" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white dark:bg-white dark:text-slate-900 lowercase">save</button>
                     </div>
                 </div>
             `);
@@ -1135,7 +1181,7 @@
             if (!card) return;
             const q = document.getElementById('edit-q')?.value.trim() || '';
             const a = document.getElementById('edit-a')?.value.trim() || '';
-            if (!q || !a) return;
+            if (!q || !a) { toast('enter both question and answer', 'alert-circle'); return; }
             card.question = q;
             card.answer = a;
             markTouched(card);
@@ -1146,11 +1192,17 @@
         }
 
         function deleteCard(cardId) {
+            if (!state.cards.some(c => c.id === cardId)) return;
+            openDialog(`<h3 class="font-display font-bold text-base">Delete card?</h3><p class="my-3 text-sm text-slate-500">This removes the card and its review history.</p><div class="flex justify-end gap-2"><button type="button" data-action="closeDialog" class="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-700">Cancel</button><button type="button" data-action="confirmDeleteCard" data-arg="${safeId(cardId)}" class="min-h-[44px] px-4 rounded-xl bg-red-600 text-white">Delete</button></div>`);
+        }
+        function confirmDeleteCard(cardId) {
+            if (!state.cards.some(c => c.id === cardId)) return;
             markTouched();
             state.deletedCardIds.push({ id: cardId, at: new Date().toISOString() });
             state.cards = state.cards.filter(c => c.id !== cardId);
             saveData();
             renderHubBody();
+            closeDialog();
             toast('deleted', 'trash-2');
         }
 
@@ -1170,8 +1222,8 @@
                         </p>
                     </div>
                     <div class="flex justify-end gap-2 flex-wrap">
-                        <button type="button" onclick="closeDialog()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/[0.12] transition-colors">Cancel</button>
-                        <button type="button" onclick="deleteStack('${safeId(stk.id)}')" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors">Delete</button>
+                        <button type="button" data-action="closeDialog" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/[0.12] transition-colors">Cancel</button>
+                        <button type="button" data-action="deleteStack" data-arg="${safeId(stk.id)}" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors">Delete</button>
                     </div>
                 </div>
             `);
@@ -1227,10 +1279,10 @@
                     <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
                         <div class="flex items-center justify-between gap-2">
                             <span class="text-xs font-semibold lowercase">forgetting curve</span>
-                            <button type="button" onclick="drawCurve(true)" class="min-h-[44px] min-w-[44px] -my-2 px-2 rounded-lg text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white lowercase">replay</button>
+                            <button type="button" data-action="drawCurve" data-arg="true" class="min-h-[44px] min-w-[44px] -my-2 px-2 rounded-lg text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white lowercase">replay</button>
                         </div>
                         <div class="w-full h-56 md:h-72">
-                            <canvas id="curve-canvas" class="w-full h-full block"></canvas>
+                            <canvas id="curve-canvas" role="img" aria-label="Illustrative retention curve with repeated reviews on days 1, 3, 7 and 30" class="w-full h-full block"></canvas>
                         </div>
                         <div class="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-[11px] text-slate-500 dark:text-slate-400">
                             <span class="inline-flex items-center gap-1.5">
@@ -1263,12 +1315,12 @@
                     <div class="space-y-3">
                         <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] shadow-sm space-y-3">
                             <p class="text-sm font-medium lowercase">account</p>
-                            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">Sign in to keep flashcards, subjects and progress on your account, on every device.</p>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">${auth.localOnly ? "Sign in to separate your study data on this browser. Cross-device sync is unavailable here." : "Sign in to sync study data across devices."}</p>
                             <label for="fly-username" class="block text-sm font-medium">Username</label>
                             <input id="fly-username" type="text" maxlength="20" autocomplete="username" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
                             <p class="fly-username-error text-xs text-red-500 min-h-[1rem]"></p>
                         </div>
-                        <button type="button" onclick="flySignInGoogle()" class="fly-sheen w-full min-h-[44px] py-3.5 rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-xs tracking-[0.14em]">sign in with Google</button>
+                        <button type="button" data-action="flySignInGoogle" class="fly-sheen w-full min-h-[44px] py-3.5 rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-xs tracking-[0.14em]">sign in with Google</button>
                     </div>
                 `;
             }
@@ -1279,9 +1331,9 @@
                             <label for="fly-username" class="block text-sm font-medium">Username</label>
                             <input id="fly-username" type="text" maxlength="20" autocomplete="username" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
                             <p class="fly-username-error text-xs text-red-500 min-h-[1rem]"></p>
-                            <button type="button" onclick="flySubmitUsername()" class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">continue</button>
+                            <button type="button" data-action="flySubmitUsername" class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">continue</button>
                         </div>
-                        <button type="button" onclick="flySignOut()" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.07] text-xs font-semibold lowercase">sign out</button>
+                        <button type="button" data-action="flySignOut" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.07] text-xs font-semibold lowercase">sign out</button>
                     </div>
                 `;
             }
@@ -1293,9 +1345,9 @@
                         <p class="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">signed in</p>
                         <p class="font-display font-semibold text-sm">${esc(name)}</p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 break-all">${esc(email)}</p>
-                        <p class="text-xs text-slate-400 pt-2 leading-relaxed">Flashcards, subjects and progress stay with this Google account.</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 pt-2 leading-relaxed">${auth.localOnly ? "Cards are stored in this browser, not in Google. Download a backup in settings." : state.dirty ? "Changes waiting to sync." : "Study data syncs when connected."}</p>
                     </div>
-                    <button type="button" onclick="flySignOut()" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.07] text-xs font-semibold lowercase">sign out</button>
+                    <button type="button" data-action="flySignOut" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.07] text-xs font-semibold lowercase">sign out</button>
                 </div>
             `;
         }
@@ -1306,14 +1358,59 @@
                 <div class="space-y-3">
                     <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between shadow-sm">
                         <span class="text-sm font-medium lowercase">dark mode</span>
-                        <button type="button" onclick="toggleTheme()" aria-pressed="${dark}" class="min-w-[64px] min-h-[44px] px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-white/[0.08] text-xs font-semibold lowercase transition-colors">${dark ? 'on' : 'off'}</button>
+                        <button type="button" data-action="toggleTheme" aria-pressed="${dark}" class="min-w-[64px] min-h-[44px] px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-white/[0.08] text-xs font-semibold lowercase transition-colors">${dark ? 'on' : 'off'}</button>
                     </div>
 
-                    <button type="button" onclick="openResetConfirmDialog()" class="w-full py-3.5 rounded-2xl border border-red-200/80 dark:border-red-900/50 text-red-600 dark:text-red-400 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
+                    <button type="button" data-action="downloadBackup" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold">Download study backup</button>
+                    <label class="block text-center w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold cursor-pointer">Import study backup<input id="fly-import-backup" type="file" accept=".json,application/json" class="sr-only"></label>
+                    <button type="button" data-action="openResetConfirmDialog" class="w-full py-3.5 rounded-2xl border border-red-200/80 dark:border-red-900/50 text-red-600 dark:text-red-400 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
                         Reset Data
                     </button>
                 </div>
             `;
+        }
+
+        function downloadBackup() {
+            const blob = new Blob([JSON.stringify({version:1, exportedAt:new Date().toISOString(), stacks:state.stacks,cards:state.cards},null,2)], {type:'application/json'});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = url; a.download = 'fly-backup-' + todayISO() + '.json';
+            document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        async function importBackup(input) {
+            const file = input.files?.[0];
+            input.value = '';
+            if (!file) return;
+            const owner = activeStorageKey;
+            try {
+                if (file.size > 50 * 1024 * 1024) throw Error('file too large');
+                const data = JSON.parse(await file.text());
+                if (owner !== activeStorageKey) return;
+                const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(value) && Number.isFinite(Date.parse(value));
+                const validText = (value,max) => typeof value === 'string' && value.trim() && value.length <= max;
+                if (data?.version !== 1 || !Array.isArray(data.stacks) || !Array.isArray(data.cards)) throw Error('invalid backup format');
+                if (data.stacks.length > 10000 || data.cards.length > 50000) throw Error('backup too large');
+                const seenStacks = new Set(), seenCards = new Set();
+                for (const st of data.stacks) {
+                    if (!st || typeof st.id !== 'string' || !safeId(st.id) || seenStacks.has(st.id) || !validText(st.name,200) || !validDate(st.createdAt)) throw Error('invalid stack');
+                    seenStacks.add(st.id);
+                }
+                for (const card of data.cards) {
+                    if (!card || typeof card.id !== 'string' || !safeId(card.id) || seenCards.has(card.id) || !seenStacks.has(card.stackId) ||
+                        !validText(card.question,20000) || !validText(card.answer,20000) || !validDate(card.creationDate) ||
+                        !Array.isArray(card.completedMilestones) || !card.completedMilestones.every(n=>Number.isInteger(n)&&n>0) ||
+                        !Array.isArray(card.history) || !card.history.every(h=>h && Number.isInteger(h.milestone)&&h.milestone>0&&validDate(h.completedAt))) throw Error('invalid card');
+                    seenCards.add(card.id);
+                }
+                const oldStacks = new Set(state.stacks.map(x=>x.id)), oldCards = new Set(state.cards.map(x=>x.id));
+                const stacks = data.stacks.filter(x=>!oldStacks.has(x.id));
+                const cards = data.cards.filter(x=>!oldCards.has(x.id));
+                if (!stacks.length && !cards.length) { toast('No new cards or stacks'); return; }
+                const stamp = markTouched();
+                state.stacks.push(...stacks.map(st=>({id:st.id,name:st.name,createdAt:st.createdAt,updatedAt:stamp})));
+                state.cards.push(...cards.map(c=>({id:c.id,stackId:c.stackId,question:c.question,answer:c.answer,creationDate:c.creationDate,completedMilestones:c.completedMilestones,history:c.history.map(h=>({milestone:h.milestone,completedAt:h.completedAt})),updatedAt:stamp})));
+                saveData(); refreshVisible(); toast('Imported ' + cards.length + ' cards and ' + stacks.length + ' stacks');
+            } catch (_) { toast('Invalid backup — nothing imported','alert-circle'); }
         }
 
         function openResetConfirmDialog() {
@@ -1326,42 +1423,15 @@
                         </p>
                     </div>
                     <div class="flex justify-end gap-2 flex-wrap">
-                        <button type="button" onclick="closeDialog()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/[0.12] transition-colors">Cancel</button>
-                        <button type="button" onclick="confirmResetData()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors">Reset Data</button>
+                        <button type="button" data-action="closeDialog" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/[0.12] transition-colors">Cancel</button>
+                        <button type="button" data-action="confirmResetData" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors">Reset Data</button>
                     </div>
                 </div>
             `);
         }
 
         function confirmResetData() {
-            const auth = window.flyAuth;
-            const signedIn = auth && auth.phase !== 'signed_out' && auth.phase !== 'loading';
-            if (!signedIn) {
-                try {
-                    localStorage.removeItem(STORAGE_KEY);
-                } catch (err) {
-                    console.error('Reset storage error:', err);
-                }
-                state.stacks = [];
-                state.cards = [];
-                state.deletedStackIds = [];
-                state.deletedCardIds = [];
-                state.userTouched = false;
-                state.dirty = false;
-                state.syncedAt = null;
-                state.clearedAt = null;
-                state.pendingSeed = true;
-                state.selectedStackId = null;
-                state.revisingStackId = null;
-                state.reviseQueue = [];
-                state.reviseIndex = 0;
-                state.flipped = false;
-                closeDialog();
-                renderHubBody();
-                toast('data reset', 'trash-2');
-                return;
-            }
-            const now = new Date().toISOString();
+            const now = markTouched();
             state.stacks.forEach(stk => state.deletedStackIds.push({ id: stk.id, at: now }));
             state.cards.forEach(card => state.deletedCardIds.push({ id: card.id, at: now }));
             state.clearedAt = now;
@@ -1379,10 +1449,12 @@
             closeDialog();
             renderHubBody();
             toast('data reset', 'trash-2');
+            refreshVisible();
         }
 
         /* ---------------- Forgetting Curve Canvas ---------------- */
         function drawCurve(animate = true) {
+            if (matchMedia('(prefers-reduced-motion: reduce)').matches) animate = false;
             const canvas = document.getElementById('curve-canvas');
             if (!canvas) return;
             if (state.curveRaf) {
@@ -1390,7 +1462,7 @@
                 state.curveRaf = null;
             }
             const rect = canvas.getBoundingClientRect();
-            const dpr = window.devicePixelRatio || 1;
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
             canvas.width = Math.max(1, rect.width * dpr);
             canvas.height = Math.max(1, rect.height * dpr);
             const ctx = canvas.getContext('2d');
@@ -1532,7 +1604,7 @@
 
         function authReady() {
             const auth = window.flyAuth;
-            return auth && (auth.phase === 'ready' || auth.phase === 'needs_username') && auth.userId;
+            return auth && !auth.localOnly && (auth.phase === 'ready' || auth.phase === 'needs_username') && auth.userId;
         }
 
         function scheduleCloudPush() {
@@ -1564,8 +1636,11 @@
                 return;
             }
             state.syncing = true;
+            const owner = activeStorageKey, version = mutationVersion;
             try {
                 const res = await window.flyAuth.push(currentPayload());
+                if (owner !== activeStorageKey) return;
+                if (version !== mutationVersion) { scheduleCloudPush(); return; }
                 if (res && res.ok) {
                     if (res.payload) adoptRemote(res.payload);
                     else {
@@ -1577,16 +1652,16 @@
             } catch (err) {
                 console.error('sync failed', err);
             } finally {
-                state.syncing = false;
+                if (owner === activeStorageKey) state.syncing = false;
             }
         }
 
         function refreshVisible() {
-            if (!(state.view === 'revise' && state.revisingStackId)) {
-                if (state.view !== 'home') renderView();
-            }
+            if (state.view === 'revise' && !state.revisingStackId) renderView();
+            const summary = document.getElementById('home-summary');
+            if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c => evaluateCard(c).status !== 'upcoming').length + ' cards to review · ' + state.stacks.length + ' stacks';
             const hub = document.getElementById('hub-overlay');
-            if (hub && !hub.classList.contains('hidden')) renderHubBody();
+            if (hub && !hub.classList.contains('hidden') && !hub.contains(document.activeElement?.closest('input,textarea'))) renderHubBody();
         }
 
         function adoptRemote(remote) {
@@ -1653,14 +1728,20 @@
         async function reconcile() {
             if (!authReady() || state.syncing) return;
             state.syncing = true;
+            const owner = activeStorageKey;
+            let version = mutationVersion;
             try {
                 const remote = await window.flyAuth.pull();
+                if (owner !== activeStorageKey) return;
                 const remoteTouched = Boolean(remote && remote.userTouched);
                 const localReal = hasRealLocal();
                 if (!remoteTouched) {
                     if (localReal) {
                         state.userTouched = true;
+                        version = mutationVersion;
                         const res = await window.flyAuth.push(currentPayload());
+                        if (owner !== activeStorageKey) return;
+                        if (version !== mutationVersion) { scheduleCloudPush(); return; }
                         if (res && res.ok) {
                             if (res.payload) adoptRemote(res.payload);
                             else {
@@ -1693,7 +1774,10 @@
                 state.pendingSeed = false;
                 state.dirty = true;
                 saveData({ silent: true });
+                version = mutationVersion;
                 const res = await window.flyAuth.push(currentPayload());
+                if (owner !== activeStorageKey) return;
+                if (version !== mutationVersion) { scheduleCloudPush(); return; }
                 if (res && res.ok) {
                     if (res.payload) adoptRemote(res.payload);
                     else {
@@ -1706,28 +1790,41 @@
             } catch (err) {
                 console.error('sync failed', err);
             } finally {
-                state.syncing = false;
+                if (owner === activeStorageKey) state.syncing = false;
             }
         }
 
-        function onSignedIn(userId) {
-            let owner = null;
-            try { owner = localStorage.getItem(OWNER_KEY); } catch (_) {}
-            if (owner && owner !== userId) {
-                try {
-                    localStorage.setItem(STASH_PREFIX + owner, localStorage.getItem(STORAGE_KEY) || '');
-                    const stashed = localStorage.getItem(STASH_PREFIX + userId);
-                    if (stashed) localStorage.setItem(STORAGE_KEY, stashed);
-                    else localStorage.removeItem(STORAGE_KEY);
-                } catch (err) {
-                    console.error('account switch storage error', err);
-                }
-                loadData();
-                if (state.view !== 'revise') renderView();
-            }
-            try { localStorage.setItem(OWNER_KEY, userId); } catch (_) {}
-            void reconcile();
+        // Migrate the former shared data slot once; use separate storage per account.
+        function migrateLegacyStorage() {
+            try {
+                const owner = localStorage.getItem(OWNER_KEY);
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (owner && raw) { localStorage.setItem(STASH_PREFIX + owner, raw); localStorage.removeItem(STORAGE_KEY); }
+                localStorage.removeItem(OWNER_KEY);
+            } catch (_) { toast('Could not isolate stored data', 'alert-circle'); }
         }
+        function switchAccount(userId) {
+            const next = userId ? STASH_PREFIX + userId : STORAGE_KEY;
+            if (next === activeStorageKey) return;
+            clearTimeout(pushTimer);
+            try {
+                if (userId && activeStorageKey === STORAGE_KEY && !localStorage.getItem(next) && hasRealLocal()) {
+                    const raw = localStorage.getItem(STORAGE_KEY);
+                    if (raw) { localStorage.setItem(next, raw); localStorage.removeItem(STORAGE_KEY); }
+                }
+            } catch (_) { toast('Storage unavailable — account data not moved', 'alert-circle'); }
+            activeStorageKey = next;
+            mutationVersion++;
+            state.syncing = false;
+            if (!document.getElementById('dialog-overlay').classList.contains('hidden')) closeDialog();
+            state.selectedStackId = null; state.revisingStackId = null;
+            state.reviseQueue = []; state.reviseIndex = 0; state.flipped = false;
+            loadData();
+            if (state.pendingSeed && (window.flyAuth?.localOnly || !userId)) seedSampleData();
+            setView('home');
+            refreshVisible();
+        }
+        function onSignedIn(userId) { switchAccount(userId); void reconcile(); }
 
         function onFlyAuth() {
             const auth = window.flyAuth;
@@ -1736,9 +1833,12 @@
             if (hub && !hub.classList.contains('hidden') && state.hubTab === 'account') renderHubBody();
             if (auth.phase === 'signed_out') {
                 askedUsername = false;
+                switchAccount(null);
                 if (state.pendingSeed) seedSampleData();
+                refreshVisible();
                 return;
             }
+            if (auth.userId) onSignedIn(auth.userId);
             if (auth.phase === 'needs_username' && !askedUsername) {
                 let pending = '';
                 try { pending = localStorage.getItem(PENDING_USERNAME_KEY) || ''; } catch (_) {}
@@ -1762,7 +1862,7 @@
                     openUsernameDialog();
                 }
             }
-            if (auth.userId) onSignedIn(auth.userId);
+            refreshVisible();
         }
 
         function openUsernameDialog() {
@@ -1772,8 +1872,8 @@
                     <input id="fly-username-dialog" type="text" maxlength="20" autocomplete="username" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
                     <p class="fly-username-error text-xs text-red-500 min-h-[1rem]"></p>
                     <div class="flex justify-end gap-2 flex-wrap">
-                        <button type="button" onclick="closeDialog()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200">later</button>
-                        <button type="button" onclick="flySubmitUsername()" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-white dark:text-slate-900">continue</button>
+                        <button type="button" data-action="closeDialog" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200">later</button>
+                        <button type="button" data-action="flySubmitUsername" class="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-white dark:text-slate-900">continue</button>
                     </div>
                 </div>
             `);
@@ -1849,9 +1949,11 @@
         }
 
         function bootFly() {
-            if (window.__flyBooted) return;
+            const main = document.getElementById('main-view');
+            if (window.__flyBooted) { if (main && !main.childElementCount) { setView('home'); onFlyAuth(); } return; }
             window.__flyBooted = true;
             initTheme();
+            migrateLegacyStorage();
             loadData();
             setView('home');
 
@@ -1892,6 +1994,21 @@
 
             /* Keyboard: flip flashcard with Enter/Space, dismiss layers with Escape */
             document.addEventListener('keydown', (e) => {
+                const dialog = document.getElementById('dialog-overlay'), hub = document.getElementById('hub-overlay');
+                const layer = !dialog.classList.contains('hidden') ? document.getElementById('dialog-box') : !hub.classList.contains('hidden') ? document.getElementById('hub-sheet') : null;
+                if (e.key === 'Tab' && layer) {
+                    const items = [...layer.querySelectorAll('button,input,textarea,a[href],[tabindex="0"]')].filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+                    if (items.length) {
+                        const first = items[0], last = items.at(-1);
+                        if (e.shiftKey && (document.activeElement === first || !layer.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+                        else if (!e.shiftKey && (document.activeElement === last || !layer.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+                    }
+                }
+                if (e.target.matches?.('[role="tab"]') && ['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) {
+                    e.preventDefault(); const tabs = [...document.querySelectorAll('.hub-tab')], i = tabs.indexOf(e.target);
+                    const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length-1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+                    tabs[next].click(); tabs[next].focus(); return;
+                }
                 if (e.key === 'Escape') {
                     const dialog = document.getElementById('dialog-overlay');
                     if (dialog && !dialog.classList.contains('hidden')) {
@@ -1912,6 +2029,29 @@
                 }
             });
 
+            // Explicit action allowlist: no inline scripts, eval or dynamic code.
+            const actions = {
+                openHub: (v) => openHub(v), closeHub, closeDialog,
+                switchHubTab: (v) => { if (['library','progress','curve','account','settings'].includes(v)) switchHubTab(v); },
+                setView: (v, stk) => { if (['home','create','revise'].includes(v)) setView(v, safeId(stk) || null); },
+                selectStack: (v) => { state.selectedStackId = safeId(v) || null; renderHubBody(); resetHubScroll(); },
+                openSaveStackDialog, createStackAndSave, saveCardToStack: (v) => saveCardToStack(safeId(v)),
+                toggleFlip, markRevised, openEditDialog: (v) => openEditDialog(safeId(v)),
+                saveEdit: (v) => saveEdit(safeId(v)), deleteCard: (v) => deleteCard(safeId(v)),
+                confirmDeleteCard: (v) => confirmDeleteCard(safeId(v)),
+                openDeleteStackDialog: (v) => openDeleteStackDialog(safeId(v)),
+                deleteStack: (v) => deleteStack(safeId(v)), drawCurve: () => drawCurve(true),
+                flySignInGoogle, flySignOut, flySubmitUsername, toggleTheme,
+                openResetConfirmDialog, confirmResetData, downloadBackup
+            };
+            document.addEventListener('input', event => { if (event.target.id !== 'fly-library-search') return; const q = event.target.value.trim().toLowerCase(); let count = 0; document.querySelectorAll('[data-stack-name]').forEach(el => {const show=el.dataset.stackName.toLowerCase().includes(q); el.classList.toggle('hidden',!show); if(show) count++;}); document.getElementById('fly-no-results')?.classList.toggle('hidden',count>0); });
+            document.addEventListener('change', event => { if (event.target.id === 'fly-import-backup') void importBackup(event.target); });
+            document.addEventListener('click', event => {
+                const control = event.target.closest?.('[data-action]');
+                if (!control || !document.getElementById('fly-root')?.contains(control) || !Object.hasOwn(actions, control.dataset.action) || control.disabled) return;
+                if (control.dataset.overlay && event.target !== control) return;
+                actions[control.dataset.action](control.dataset.arg, control.dataset.stack);
+            });
             window.addEventListener('fly-auth', onFlyAuth);
             window.addEventListener('focus', () => { void reconcile(); });
             window.addEventListener('online', () => { void reconcile(); });

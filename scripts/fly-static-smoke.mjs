@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {createServer} from 'node:http';
+import {readFile,mkdir} from 'node:fs/promises';
+import {resolve,extname,sep} from 'node:path';
+import {chromium} from 'playwright';
+const root=process.cwd();
+const server=createServer(async(req,res)=>{
+  try {
+    const pathname=new URL(req.url,'http://localhost').pathname.replace(/^\/fly(?=\/)/,'');
+    const file=resolve(root,'.'+(pathname==='/'?'/index.html':pathname));
+    if(!file.startsWith(root+sep))throw Error('outside root');
+    const types={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.jpg':'image/jpeg','.woff2':'font/woff2','.txt':'text/plain'};
+    res.setHeader('Content-Type',types[extname(file)]||'application/octet-stream');
+    res.end(await readFile(file));
+  } catch {res.statusCode=404;res.end('Not found')}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const base='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch(process.env.FLY_BROWSER ? {executablePath:process.env.FLY_BROWSER,headless:true}:process.platform==='win32'?{channel:'msedge',headless:true}:{headless:true});
+await mkdir('screenshots',{recursive:true});
+const errors=[];
+async function open(width,height,path='/'){
+  const c=await browser.newContext({viewport:{width,height},reducedMotion:'reduce',acceptDownloads:true});
+  const p=await c.newPage();
+  p.on('pageerror',e=>errors.push(e.message));
+  p.on('console',m=>{if(m.type()==='error' && /Content Security Policy|Uncaught|Refused to execute/i.test(m.text()))errors.push(m.text())});
+  await p.goto(base+path);await p.getByRole('button',{name:'CREATE',exact:true}).waitFor();
+  await p.waitForTimeout(200);
+  return {c,p};
+}
+async function checkSize(p,label){
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,label+' horizontal overflow');
+  assert.equal(await p.evaluate(()=>getComputedStyle(document.querySelector('.app-shell')).display),'flex');
+  assert.ok(await p.locator('header svg').count(),label+' icon');
+}
+try {
+ for(const [w,h] of [[320,568],[390,844],[576,390],[768,1024],[1024,768],[1440,900]]){
+   const {c,p}=await open(w,h,w===320?'/fly/':'/');
+   await checkSize(p,w);
+   await p.screenshot({path:'screenshots/fly-'+w+'.png'});
+   await p.getByRole('button',{name:'CREATE',exact:true}).click();
+   await p.locator('#card-q').fill('Draft '+w);
+   await p.locator('#card-a').fill('Answer');
+   await p.getByRole('button',{name:'Settings',exact:true}).click();
+   await p.getByRole('tab',{name:'curve',exact:true}).click();
+   await p.locator('#curve-canvas').waitFor();
+   await p.getByRole('tab',{name:'settings',exact:true}).click();
+   await p.locator('button[data-action="toggleTheme"]').click();
+   assert.equal(await p.locator('html').evaluate(x=>x.classList.contains('dark')),true);
+   await p.keyboard.press('Escape');await p.locator('#hub-overlay').waitFor({state:'hidden'});
+   assert.equal(await p.locator('#card-q').inputValue(),'Draft '+w);
+   assert.equal(await p.locator('#card-a').inputValue(),'Answer');
+   await checkSize(p,w+' create');
+   await c.close(); console.log('PASS viewport '+w+'x'+h+' | settings, curve, theme, draft');
+ }
+ const {p,c}=await open(390,844);
+ await p.getByRole('button',{name:'CREATE',exact:true}).click();
+ await p.locator('#card-q').fill('<img src=x onerror=alert(1)>');
+ await p.locator('#card-a').fill('First line\nSecond line');
+ await p.getByRole('button',{name:'SAVE',exact:true}).click();
+ await p.locator('#new-stack-name').fill('Regression');
+ await p.getByRole('button',{name:'create & save'}).click();
+ await p.waitForTimeout(400);
+ let data=await p.evaluate(()=>JSON.parse(localStorage.getItem('memocurve_data_v1')));
+ assert.equal(data.cards.filter(x=>x.question.includes('onerror')).length,1);
+ await p.getByRole('button',{name:'Settings',exact:true}).click();
+ await p.locator('#fly-library-search').fill('regression'); assert.equal(await p.locator('[data-stack-name]:visible').count(),1); await p.getByRole('button',{name:/^regression \d/}).click();
+ assert.equal(await p.locator('#hub-body img').count(),0);
+ await p.getByRole('button',{name:'Edit card'}).click();
+ await p.locator('#edit-q').fill('Edited question');
+ await p.locator('#edit-a').fill('Edited answer');
+ await p.getByRole('button',{name:'save',exact:true}).click();await p.locator('#dialog-overlay').waitFor({state:'hidden'});
+ assert.ok(await p.getByText('Edited question',{exact:true}).count());
+ await p.getByRole('button',{name:'Delete card'}).click();await p.getByRole('button',{name:'Cancel',exact:true}).click();
+ await p.locator('#dialog-overlay').waitFor({state:'hidden'});
+ assert.ok(await p.getByText('Edited question',{exact:true}).count());
+ await p.getByRole('button',{name:'Delete card'}).click();await p.getByRole('button',{name:'Delete',exact:true}).click();
+ await p.locator('#dialog-overlay').waitFor({state:'hidden'});
+ assert.equal(await p.getByText('Edited question',{exact:true}).count(),0);
+ await p.getByRole('tab',{name:'settings',exact:true}).click();
+ const download=p.waitForEvent('download');await p.getByRole('button',{name:'Download study backup'}).click();const backup=await download;assert.match(backup.suggestedFilename(),/^fly-backup-/);const backupPath=await backup.path();
+ await p.keyboard.press('Escape');await p.locator('#hub-overlay').waitFor({state:'hidden'});
+ await p.getByRole('button',{name:'back',exact:true}).click();
+ await p.getByRole('button',{name:'REVISE',exact:true}).click();
+ await p.getByRole('button',{name:/cognitive science/}).click();
+ await p.locator('#revise-card').focus();await p.keyboard.press('Space');
+ assert.equal(await p.locator('#revise-card').getAttribute('aria-pressed'),'true');
+ const target=await p.evaluate(()=>({id:state.reviseQueue[state.reviseIndex].id,previous:state.reviseQueue[state.reviseIndex].history.length}));
+ await p.evaluate(()=>{markRevised();markRevised()});await p.waitForTimeout(400);
+ data=await p.evaluate(()=>JSON.parse(localStorage.getItem('memocurve_data_v1')));
+ assert.equal(data.cards.find(x=>x.id===target.id).history.length,target.previous+1);
+ await p.getByRole('button',{name:'Settings',exact:true}).click();
+ await p.getByRole('tab',{name:'settings',exact:true}).click();
+ await p.getByRole('button',{name:'Reset Data',exact:true}).click();
+ await p.locator('#dialog-box').getByRole('button',{name:'Reset Data',exact:true}).click();
+ await p.reload();await p.getByRole('button',{name:'CREATE',exact:true}).waitFor();
+ data=await p.evaluate(()=>JSON.parse(localStorage.getItem('memocurve_data_v1')));
+ assert.equal(data.cards.length,0);assert.equal(data.stacks.length,0);
+ await p.getByRole('button',{name:'Settings',exact:true}).click();await p.getByRole('tab',{name:'settings',exact:true}).click();await p.locator('#fly-import-backup').setInputFiles(backupPath);await p.waitForTimeout(300);data=await p.evaluate(()=>JSON.parse(localStorage.getItem('memocurve_data_v1')));assert.ok(data.cards.length>0); const count=data.cards.length;await p.locator('#fly-import-backup').setInputFiles(backupPath);await p.waitForTimeout(300);assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('memocurve_data_v1')).cards.length),count);
+ await c.close();console.log('PASS create, escaped rendering, edit, delete confirmation, download, flashcard keyboard flip, review, persistent reset');
+ const pctx=await browser.newContext();
+ await pctx.addInitScript(()=>{localStorage.setItem('memocurve_owner_v1','legacy-user');localStorage.setItem('memocurve_data_v1',JSON.stringify({stacks:[{id:'private',name:'Legacy private',createdAt:'2026-12-01'}],cards:[],userTouched:true}));});
+ const q=await pctx.newPage();await q.goto(base);await q.getByRole('button',{name:'CREATE',exact:true}).waitFor();
+ const privateState=await q.evaluate(()=>JSON.parse(localStorage.getItem('memocurve_stash_v1:legacy-user')));
+ assert.equal(privateState.stacks[0].name,'Legacy private');
+ assert.equal(await q.evaluate(()=>JSON.parse(localStorage.getItem('memocurve_data_v1')).stacks.some(x=>x.id==='private')),false);
+ await q.evaluate(()=>{window.flyAuth={localOnly:true,phase:'ready',userId:'legacy-user',username:'test'};window.dispatchEvent(new Event('fly-auth'));});
+ assert.equal(await q.evaluate(()=>state.stacks[0].name),'Legacy private');
+ await q.evaluate(()=>{window.flyAuth={localOnly:true,phase:'signed_out'};window.dispatchEvent(new Event('fly-auth'));});
+ assert.equal(await q.evaluate(()=>state.stacks.some(x=>x.id==='private')),false);
+ await pctx.close(); console.log('PASS legacy data migration and signed-out isolation');
+ // Synthetic JWTs and a locally fulfilled certificate endpoint: no real Google login or credentials.
+ const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+ const jwk={...publicKey.export({format:'jwk'}),kid:'test-key',alg:'RS256',use:'sig'};
+ const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+ function token(overrides={}){const now=Math.floor(Date.now()/1000);const head=encode({alg:'RS256',kid:'test-key'}),body=encode({iss:'https://accounts.google.com',aud:'437007721003-i8csj3qirbjbgp7d0kjfiso3mevi70q2.apps.googleusercontent.com',sub:'synthetic',email:'synthetic@example.invalid',email_verified:true,nonce:'known-nonce',exp:now+600,...overrides});return head+'.'+body+'.'+sign('RSA-SHA256',Buffer.from(head+'.'+body),privateKey).toString('base64url')}
+ for(const [label,jwt,returnedState,expected] of [
+  ['valid',token(),'known-state','ready'],
+  ['wrong state',token(),'wrong','signed_out'],
+  ['wrong nonce',token({nonce:'wrong'}),'known-state','signed_out'],
+  ['expired',token({exp:1}),'known-state','signed_out'],
+  ['wrong audience',token({aud:'wrong'}),'known-state','signed_out'],
+  ['tampered signature',token().replace(/\.[^.]+$/,'.AAAA'),'known-state','signed_out']
+ ]){
+  const ctx=await browser.newContext();await ctx.addInitScript(()=>{sessionStorage.setItem('fly_google_nonce','known-nonce');sessionStorage.setItem('fly_google_state','known-state');localStorage.setItem('fly_username_synthetic','synthetic');});
+  const page=await ctx.newPage();await page.route('https://www.googleapis.com/oauth2/v3/certs',r=>r.fulfill({status:200,headers:{'access-control-allow-origin':'*'},contentType:'application/json',body:JSON.stringify({keys:[jwk]})}));
+  await page.goto(base+'/#id_token='+encodeURIComponent(jwt)+'&state='+returnedState);
+  await page.waitForFunction(()=>window.flyAuth.phase!=='loading');
+  assert.equal(await page.evaluate(()=>window.flyAuth.phase),expected,label);
+  assert.equal(await page.evaluate(()=>location.hash),'',label+' token removed from URL');
+  assert.equal(await page.evaluate(()=>Boolean(localStorage.getItem('fly_google_id_token'))),expected==='ready',label+' token persistence');
+  await ctx.close();console.log('PASS synthetic OAuth '+label);
+ }
+ assert.deepEqual(errors,[]);console.log('PASS no JavaScript or CSP errors');
+} finally {await browser.close();await new Promise(r=>server.close(r))}
+

@@ -1,0 +1,1 @@
+module.exports = {content:['./index.html','./src/fly/engine.js'],darkMode:'class',theme:{extend:{fontFamily:{sans:['Inter','ui-sans-serif','system-ui','sans-serif'],display:['Plus Jakarta Sans','Inter','sans-serif']}}},plugins:[]};
