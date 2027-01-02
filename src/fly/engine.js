@@ -335,8 +335,8 @@
             const due = state.cards.filter(c => isDue(evaluateCard(c))).length;
             return `
                 <div id="home-stage" class="relative flex-1 flex flex-col justify-center items-center gap-5 animate-glide-in w-full">
-                    <canvas id="home-scene" class="absolute inset-0 w-full h-full pointer-events-none select-none" aria-hidden="true"></canvas>
-                    <div class="relative z-10 text-center"><h1 class="font-display font-bold text-lg sm:text-xl">Flashcards</h1><p id="home-summary" class="mt-1 text-sm text-slate-500 dark:text-slate-400">${isPristineSeed() ? "Sample · " : ""}${due} cards to review · ${state.stacks.length} stacks</p></div>
+
+                    <div class="relative z-10 text-center"><h1 class="sr-only">Flashcards</h1><p id="home-summary" class="text-sm text-slate-500 dark:text-slate-400">${isPristineSeed() ? "Sample · " : ""}${due} due · ${state.stacks.length} stacks</p></div>
                     <div id="home-actions" class="relative z-10 w-full max-w-5xl mx-auto grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 md:gap-6 animate-float-gentle">
                         <button
                             type="button"
@@ -896,9 +896,9 @@
                             <span>Full coverage</span><span>${all.coverageRemaining} left</span>
                         </button>
                     </div>
-                    <p class="text-xs text-slate-600 dark:text-slate-300 mb-4">Full coverage: every available card not yet graded today. Early grades update your schedule.</p>
+                    <p class="text-xs text-slate-600 dark:text-slate-300 mb-4">Full coverage: all unchecked cards today. Early grades update due dates.</p>
                     ${all.invalid?`<p class="text-xs text-red-500 mb-2">${all.invalid} cards have invalid schedules; check your backup.</p>`:''}
-                    <h2 class="font-display font-bold text-base lowercase mb-4">select stack</h2>
+                    <h2 class="font-display font-semibold text-xs text-slate-500 mb-2">Stacks</h2>
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">${rows || '<p class="text-xs text-slate-400">no stacks yet</p>'}</div>
                 </div>
             `;
@@ -927,9 +927,7 @@
                 const hasDue=stats.due>0;
                 return `
                     <div class="flex-1 flex flex-col justify-center items-center text-center gap-4 animate-glide-in w-full">
-                        <div class="w-12 h-12 rounded-full bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center">
-                            <i data-lucide="check" class="w-5 h-5"></i>
-                        </div>
+
                         <p class="font-display font-bold text-base lowercase">session complete</p>
                         <p class="text-xs text-slate-500 dark:text-slate-400">${stats.today}/${stats.total} graded today · ${stats.ungraded} ungraded · ${stats.weak} need practice</p>
                         <p class="text-xs text-slate-500 dark:text-slate-400">${stats.total===0?'No cards yet.':stats.coverageRemaining?stats.coverageRemaining+' available cards not graded today.':'All available cards graded today.'} ${esc(nextText)}</p>
@@ -1291,24 +1289,26 @@
                 if(ev.laterToday)later++;
             }
             return `
-                <div class="grid grid-cols-2 gap-3 sm:gap-4">
-                    ${[['Due now',dueNow],['Overdue',overdue],['Later today',later],['Review target',Math.round(state.retention*100)+'%'],['Ungraded',s.ungraded],['Need practice',s.weak]].map(([label,count])=>`
-                        <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
-                            <p class="font-display font-bold text-3xl">${count}</p>
-                            <p class="text-xs text-slate-500 mt-1">${label}</p>
-                        </div>`).join('')}
-                    <div class="col-span-2 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80 space-y-2">
+                <div class="fly-progress-panel bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl">
+                    <dl class="fly-metrics">
+                        ${[['Due now',dueNow],['Overdue',overdue],['Later today',later],['Review target',Math.round(state.retention*100)+'%'],['Ungraded',s.ungraded],['Need practice',s.weak]].map(([label,count])=>`
+                            <div><dt class="text-xs text-slate-500">${label}</dt><dd class="font-display text-xl font-semibold">${count}</dd></div>`).join('')}
+                    </dl>
+                    <section class="fly-progress-section space-y-2">
                         <p class="text-sm font-semibold">Deck coverage</p>
                         <p class="text-xs text-slate-600 dark:text-slate-300">${s.valid-s.ungraded}/${s.total} graded at least once · ${s.today}/${s.total} graded today</p>
                         <p class="text-xs text-slate-600 dark:text-slate-300">${s.today?s.todayCorrect+'/'+s.today+' correct on first attempt today':'No graded attempts today.'}</p>
                         ${s.invalid?`<p class="text-xs text-red-500">${s.invalid} invalid schedules; not counted as graded.</p>`:''}
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Need practice: latest or first-today Again/Hard, or unfinished learning. Cards counted once.</p>
-                    </div>
-                    <div class="col-span-2 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
+                    </section>
+                    <section class="fly-progress-section">
                         <p class="text-sm font-semibold">Latest spaced recall</p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">${s.spacedCount?s.spacedCorrect+'/'+s.spacedCount+' correct · '+Math.round(s.spacedPredicted*100/s.spacedCount)+'% predicted · '+s.spacedCount+'/'+s.total+' tested':'No graded long-term reviews yet.'}</p>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Latest spaced attempt per card only. Coverage is not mastery.</p>
-                    </div>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Coverage is not mastery.</p>
+                    </section>
+                    <details class="fly-progress-section text-xs text-slate-500 dark:text-slate-400">
+                        <summary class="min-h-[44px] flex items-center cursor-pointer font-medium">How progress is measured</summary>
+                        <p>Need practice: latest or first-today Again/Hard, or unfinished learning. Each card counted once. Spaced recall uses the latest spaced attempt per card.</p>
+                    </details>
                 </div>
             `;
         }
@@ -1354,7 +1354,7 @@
                     <section aria-labelledby="curve-title" class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
                         <div>
                             <h2 id="curve-title" class="text-sm font-semibold text-slate-900 dark:text-slate-100">Forgetting curve</h2>
-                            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">FSRS-6 simulation</p>
+                            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">FSRS-6 simulation · Schedule unchanged</p>
                         </div>
                         <div class="grid grid-cols-2 gap-2 text-xs">
                             <label for="curve-target" class="font-medium">Recall target
@@ -1369,7 +1369,7 @@
                                 </select>
                             </label>
                         </div>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Higher targets usually mean more reviews. Your schedule is unchanged.</p>
+
                             <div class="flex flex-wrap items-center gap-2">
                                 <button id="curve-play" type="button" aria-label="Play animation" data-action="toggleCurvePlayback" class="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-white dark:text-slate-900">Play</button>
                                 <button type="button" data-action="restartCurve" class="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 text-xs font-medium text-slate-700 dark:text-slate-200">Restart</button>
@@ -1378,30 +1378,25 @@
                                     <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
                                 </select></div>
                             </div>
-                        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
-                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:24px;border-top:2px dashed #dc5757"></span> No review</span>
-                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:24px;border-top:3px solid #0d9488"></span> Spaced reviews</span>
-                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:24px;border-top:2px dotted #64748b"></span> Target</span>
-                        </div>
-                        <div class="grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-300">
-                            <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-2"><strong id="curve-review-value" class="block text-xl text-slate-900 dark:text-white">—</strong>With reviews</div>
-                            <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-2"><strong id="curve-no-review-value" class="block text-xl text-slate-900 dark:text-white">—</strong>Without reviews</div>
+                        <div class="fly-curve-readouts text-xs text-slate-600 dark:text-slate-300">
+                            <div><span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:18px;border-top:3px solid #0d9488"></span> Spaced reviews</span><strong id="curve-review-value" class="block text-xl text-slate-900 dark:text-white">-</strong></div>
+                            <div><span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:18px;border-top:2px dashed #dc5757"></span> No review</span><strong id="curve-no-review-value" class="block text-xl text-slate-900 dark:text-white">-</strong></div>
                         </div>
                         <div class="flex items-center justify-between gap-2">
-                            <p class="text-xs font-medium text-slate-600 dark:text-slate-300">Estimated recall probability</p>
+                            <p class="text-xs font-medium text-slate-600 dark:text-slate-300">Recall probability</p>
                             <output id="curve-status" aria-live="off" for="curve-timeline" class="text-xs text-slate-600 dark:text-slate-300"></output>
                         </div>
                         <div class="w-full" style="height:clamp(175px,24dvh,220px)">
                             <canvas id="curve-canvas" role="img" aria-label="FSRS-6 predicted recall probability over elapsed days, comparing successful scheduled reviews with no review. A dotted horizontal line shows the selected recall target. Dots mark completed simulated reviews." class="w-full h-full block"></canvas>
                         </div>
                         <div class="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
-                            <label for="curve-timeline" class="text-xs font-medium">Explore timeline</label>
+                            <label for="curve-timeline" class="text-xs font-medium">Timeline</label><span class="text-[11px] text-slate-500 dark:text-slate-400" style="float:right">Dotted line: target</span>
                             <input id="curve-timeline" type="range" min="0" max="1000" step="1" value="1000" aria-label="Explore review timeline" class="w-full min-h-[44px]" style="accent-color:#0d9488">
                             <p id="curve-review-days" class="text-xs text-slate-600 dark:text-slate-300"></p>
                         </div>
                         <details class="text-[11px] text-slate-500 dark:text-slate-400">
                             <summary class="cursor-pointer font-medium min-h-[44px] flex items-center">Model &amp; evidence</summary>
-                            <p class="leading-relaxed">Example card after learning steps; each review is rated Good. FSRS resets estimated recall to 100% after successful reviews and updates stability. Real elapsed days; estimates, not guarantees.</p>
+                            <p class="leading-relaxed">Example card after learning steps; each review is rated Good. FSRS resets estimated recall to 100% after successful reviews and updates stability. Real elapsed days; estimates, not guarantees. Higher targets usually require more reviews.</p>
                             <p class="mt-2 leading-relaxed"><a class="underline" href="https://github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm/0eb4a73e143e81ab9b1fea6c6f8e431762902956" target="_blank" rel="noopener noreferrer">FSRS model</a> · <a class="underline" href="https://pubmed.ncbi.nlm.nih.gov/19076480/" target="_blank" rel="noopener noreferrer">Spacing (Cepeda et al., 2008)</a> · <a class="underline" href="https://pubmed.ncbi.nlm.nih.gov/16507066/" target="_blank" rel="noopener noreferrer">Retrieval practice (Roediger &amp; Karpicke, 2006)</a></p>
                         </details>
                     </section>
@@ -1834,7 +1829,7 @@
         function refreshVisible() {
             if (state.view === 'revise' && !state.reviseMode) renderView();
             const summary = document.getElementById('home-summary');
-            if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c => isDue(evaluateCard(c))).length + ' cards to review · ' + state.stacks.length + ' stacks';
+            if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c => isDue(evaluateCard(c))).length + ' due · ' + state.stacks.length + ' stacks';
             const hub = document.getElementById('hub-overlay');
             if (hub && !hub.classList.contains('hidden') && !hub.contains(document.activeElement?.closest('input,textarea'))) renderHubBody();
         }
@@ -2260,7 +2255,7 @@
             setInterval(() => {
                 if (document.hidden || actionPending || document.activeElement?.matches('input,textarea,select')) return;
                 const summary = document.getElementById('home-summary');
-                if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c=>isDue(evaluateCard(c))).length + ' cards to review · ' + state.stacks.length + ' stacks';
+                if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c=>isDue(evaluateCard(c))).length + ' due · ' + state.stacks.length + ' stacks';
                 if (state.view === 'revise' && (!state.reviseMode || state.reviseIndex>=state.reviseQueue.length) && !document.activeElement?.matches('button')) renderView();
                 const hub = document.getElementById('hub-overlay');
                 if (hub && !hub.classList.contains('hidden') && state.hubTab==='progress') renderHubBody();
