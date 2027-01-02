@@ -336,7 +336,7 @@
             return `
                 <div id="home-stage" class="relative flex-1 flex flex-col justify-center items-center gap-5 animate-glide-in w-full">
                     <canvas id="home-scene" class="absolute inset-0 w-full h-full pointer-events-none select-none" aria-hidden="true"></canvas>
-                    <div class="relative z-10 text-center"><h1 class="font-display font-bold text-lg sm:text-xl">Make it stick.</h1><p id="home-summary" class="mt-1 text-sm text-slate-500 dark:text-slate-400">${isPristineSeed() ? "Sample · " : ""}${due} cards to review · ${state.stacks.length} stacks</p></div>
+                    <div class="relative z-10 text-center"><h1 class="font-display font-bold text-lg sm:text-xl">Flashcards</h1><p id="home-summary" class="mt-1 text-sm text-slate-500 dark:text-slate-400">${isPristineSeed() ? "Sample · " : ""}${due} cards to review · ${state.stacks.length} stacks</p></div>
                     <div id="home-actions" class="relative z-10 w-full max-w-5xl mx-auto grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 md:gap-6 animate-float-gentle">
                         <button
                             type="button"
@@ -760,7 +760,7 @@
                             <textarea
                                 id="card-q" maxlength="20000"
                                 rows="4"
-                                placeholder="front of card..."
+                                placeholder=""
                                 class="w-full bg-slate-50/80 dark:bg-black/20 border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3.5 text-sm leading-relaxed focus:outline-none focus:border-slate-400 dark:focus:border-white/30 transition-colors resize-none md:min-h-[12rem]"
                             ></textarea>
                         </div>
@@ -770,7 +770,7 @@
                             <textarea
                                 id="card-a" maxlength="20000"
                                 rows="4"
-                                placeholder="back of card..."
+                                placeholder=""
                                 class="w-full bg-slate-50/80 dark:bg-black/20 border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3.5 text-sm leading-relaxed focus:outline-none focus:border-slate-400 dark:focus:border-white/30 transition-colors resize-none md:min-h-[12rem]"
                             ></textarea>
                         </div>
@@ -814,7 +814,7 @@
                     </div>
                     <div class="space-y-2 max-h-44 overflow-y-auto no-scrollbar">${existing}</div>
                     <div class="pt-3 border-t border-slate-100 dark:border-slate-700 space-y-2">
-                        <input id="new-stack-name" aria-label="New subject stack" maxlength="200" type="text" placeholder="new subject stack..." class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
+                        <input id="new-stack-name" aria-label="New stack name" maxlength="200" type="text" placeholder="New stack name" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
                         <button type="button" data-action="createStackAndSave" class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">create & save</button>
                     </div>
                 </div>
@@ -887,7 +887,7 @@
                     <button type="button" data-action="setView" data-arg="home" class="self-start inline-flex items-center gap-1.5 min-h-[44px] -mt-3 mb-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
                         <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> back
                     </button>
-                    <h2 class="font-display font-bold text-base lowercase mb-4">choose stack</h2>
+                    <h2 class="font-display font-bold text-base lowercase mb-4">select stack</h2>
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">${rows || '<p class="text-xs text-slate-400">no stacks yet</p>'}</div>
                 </div>
             `;
@@ -904,7 +904,7 @@
             if (state.reviseIndex >= state.reviseQueue.length) {
                 const now = new Date();
                 const pending = state.cards.filter(c=>c.stackId===state.revisingStackId).map(c=>evaluateCard(c,now)).filter(e=>e.due).sort((a,b)=>a.due-b.due)[0];
-                const nextText = pending ? (isDue(pending) ? 'More cards are due now.' : 'Next review ' + pending.countdown + '.') : 'No scheduled cards in this stack.';
+                const nextText = pending ? (isDue(pending) ? 'More cards due.' : 'Next review ' + pending.countdown + '.') : 'No scheduled cards.';
                 const due = pending && isDue(pending);
                 return `
                     <div class="flex-1 flex flex-col justify-center items-center text-center gap-4 animate-glide-in w-full">
@@ -938,25 +938,25 @@
                             <div class="revise-face absolute inset-0 backface-hidden overflow-hidden bg-white dark:bg-slate-800 rounded-3xl p-7 border border-slate-200/80 dark:border-slate-700/80 fly-card flex flex-col justify-between gap-3">
                                 <span class="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400 flex-shrink-0">question</span>
                                 <p class="font-display font-semibold text-xl text-center leading-snug my-auto min-h-0 overflow-y-auto break-words w-full no-scrollbar">${esc(card.question)}</p>
-                                <span class="text-[11px] text-slate-400 text-center flex-shrink-0">tap to flip</span>
+                                <span class="text-[11px] text-slate-400 text-center flex-shrink-0">Show answer</span>
                             </div>
                             <div aria-hidden="true" class="revise-face absolute inset-0 backface-hidden rotate-y-180 overflow-hidden bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-3xl p-7 fly-card flex flex-col justify-between gap-3">
                                 <span class="text-[10px] font-semibold uppercase tracking-[0.2em] opacity-60 flex-shrink-0">answer</span>
                                 <p class="text-base text-center leading-relaxed my-auto min-h-0 overflow-y-auto break-words w-full no-scrollbar">${esc(card.answer)}</p>
-                                <span class="text-[11px] opacity-60 text-center flex-shrink-0">tap to flip</span>
+                                <span class="text-[11px] opacity-60 text-center flex-shrink-0">Show question</span>
                             </div>
                         </div>
                     </div>
 
                     <div class="revise-mark-btn mt-4 w-full space-y-2">
-                        <p id="review-rating-hint" class="text-xs text-center text-slate-500 dark:text-slate-400">Try to recall, then reveal the answer.</p>
+                        <p id="review-rating-hint" class="text-xs text-center text-slate-500 dark:text-slate-400">Recall before revealing.</p>
                         <div id="review-grades" role="group" aria-label="Rate recall" class="revise-grades grid grid-cols-2 sm:grid-cols-4 gap-2">
                             ${[{n:1,title:'Again',label:'Incorrect or missed'},{n:2,title:'Hard',label:'Correct with effort'},{n:3,title:'Good',label:'Correct'},{n:4,title:'Easy',label:'Effortless'}].map(g=>`
                                 <button type="button" data-action="rateReview" data-arg="${g.n}" data-ready="${outcomes?1:0}" ${state.flipped&&outcomes?'':'disabled'} aria-label="${g.title}: ${g.label}${outcomes?', next '+FlySchedule.interval(outcomes[g.n].due,previewAt):''}" class="review-grade min-h-[54px] py-2 px-2 rounded-xl text-xs font-semibold border border-slate-200/80 dark:border-slate-700/80 ${g.n===3?'bg-slate-900 text-white dark:bg-white dark:text-slate-900':'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100'} disabled:opacity-50">
                                     <span class="block text-sm">${g.title}</span><span class="block text-[11px] font-medium opacity-75 mt-0.5">${outcomes?FlySchedule.interval(outcomes[g.n].due,previewAt):'—'}</span>
                                 </button>`).join('')}
                         </div>
-                        <p class="text-[11px] text-center text-slate-500 dark:text-slate-400">Again = incorrect · Hard = correct with effort · Good = correct · Easy = effortless.</p>
+                        <p class="text-[11px] text-center text-slate-500 dark:text-slate-400">Again: incorrect · Hard: correct with effort · Good: correct · Easy: effortless</p>
                     </div>
                 </div>
             `;
@@ -970,7 +970,7 @@
             if (el && card) { el.setAttribute('aria-pressed',String(state.flipped)); el.setAttribute('aria-label',(state.flipped ? 'Answer: ' + card.answer : 'Question: ' + card.question) + '. Activate to flip.'); }
             if (inner) { inner.children[0].setAttribute('aria-hidden', String(state.flipped)); inner.children[1].setAttribute('aria-hidden',String(!state.flipped)); }
             const hint = document.getElementById('review-rating-hint');
-            if (hint) hint.textContent = state.flipped ? 'Rate how well you recalled before revealing.' : 'Try to recall, then reveal the answer.';
+            if (hint) hint.textContent = state.flipped ? 'Rate your first recall.' : 'Recall before revealing.';
             document.querySelectorAll('#review-grades button').forEach(b=>{b.disabled=!state.flipped || b.dataset.ready!=='1' || !window.FlySchedule;});
 
         }
@@ -984,10 +984,10 @@
                 const disk = JSON.parse(localStorage.getItem(activeStorageKey)||'null');
                 const latest = disk?.cards?.find(c=>c.id===card.id);
                 if (!latest || JSON.stringify(latest.srs||null)!==JSON.stringify(card.srs||null)) {
-                    toast('Study data changed in another tab. Refresh and review again.','alert-circle');
+                    toast('Data changed in another tab. Refresh to review.','alert-circle');
                     return;
                 }
-            } catch (_) { toast('Storage unavailable; export your study data before continuing.','alert-circle'); return; }
+            } catch (_) { toast('Storage unavailable. Back up before continuing.','alert-circle'); return; }
             if (!isDue(evaluateCard(card,now))) {toast('Card is not due yet','alert-circle');state.reviseIndex++;state.flipped=false;renderView();return;}
             const owner = activeStorageKey, index = state.reviseIndex, stack = state.revisingStackId;
             let result;
@@ -1101,7 +1101,7 @@
                 return '<p class="text-xs text-slate-400 text-center py-10 lowercase">no stacks</p>';
             }
             return `
-                <label for="fly-library-search" class="sr-only">Search subjects</label><input id="fly-library-search" type="search" placeholder="Search subjects" class="w-full mb-3 rounded-xl px-4 py-3 text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"><p id="fly-no-results" class="hidden text-xs text-slate-500 mb-3">No matching subjects.</p><div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3">
+                <label for="fly-library-search" class="sr-only">Search stacks</label><input id="fly-library-search" type="search" placeholder="Search stacks" class="w-full mb-3 rounded-xl px-4 py-3 text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"><p id="fly-no-results" class="hidden text-xs text-slate-500 mb-3">No matching stacks.</p><div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3">
                     ${state.stacks.map(stk => {
                         const cards = state.cards.filter(c => c.stackId === stk.id);
                         const overdue = cards.filter(c => evaluateCard(c).status === 'overdue').length;
@@ -1119,7 +1119,7 @@
                                         <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
                                     </span>
                                 </button>
-                                <button type="button" data-action="openDeleteStackDialog" data-arg="${safeId(stk.id)}" aria-label="Delete subject ${esc(stk.name)}" title="Delete subject" class="w-11 h-11 mr-1 flex-shrink-0 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                                <button type="button" data-action="openDeleteStackDialog" data-arg="${safeId(stk.id)}" aria-label="Delete stack ${esc(stk.name)}" title="Delete stack" class="w-11 h-11 mr-1 flex-shrink-0 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
                             </div>
                         `;
                     }).join('')}
@@ -1195,7 +1195,7 @@
 
         function deleteCard(cardId) {
             if (!state.cards.some(c => c.id === cardId)) return;
-            openDialog(`<h3 class="font-display font-bold text-base">Delete card?</h3><p class="my-3 text-sm text-slate-500">This removes the card and its review history.</p><div class="flex justify-end gap-2"><button type="button" data-action="closeDialog" class="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-700">Cancel</button><button type="button" data-action="confirmDeleteCard" data-arg="${safeId(cardId)}" class="min-h-[44px] px-4 rounded-xl bg-red-600 text-white">Delete</button></div>`);
+            openDialog(`<h3 class="font-display font-bold text-base">Delete card?</h3><p class="my-3 text-sm text-slate-500">Deletes the card and review history.</p><div class="flex justify-end gap-2"><button type="button" data-action="closeDialog" class="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-700">Cancel</button><button type="button" data-action="confirmDeleteCard" data-arg="${safeId(cardId)}" class="min-h-[44px] px-4 rounded-xl bg-red-600 text-white">Delete</button></div>`);
         }
         function confirmDeleteCard(cardId) {
             if (!state.cards.some(c => c.id === cardId)) return;
@@ -1213,14 +1213,14 @@
             if (!stk) return;
             const count = state.cards.filter(c => c.stackId === stackId).length;
             const detail = count === 0
-                ? 'It has no cards.'
-                : `Its ${count} ${count === 1 ? 'card' : 'cards'} and review history will be deleted too.`;
+                ? ''
+                : `Deletes ${count} ${count === 1 ? 'card' : 'cards'} and review history.`;
             openDialog(`
                 <div class="space-y-5">
                     <div class="space-y-2">
-                        <h3 class="font-display font-bold text-base">Delete Subject</h3>
+                        <h3 class="font-display font-bold text-base">Delete stack</h3>
                         <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed break-words">
-                            Delete “${esc(stk.name)}”? ${detail} This action cannot be undone.
+                            Delete “${esc(stk.name)}”? ${detail} Cannot be undone.
                         </p>
                     </div>
                     <div class="flex justify-end gap-2 flex-wrap">
@@ -1250,7 +1250,7 @@
             saveData();
             closeDialog();
             renderHubBody();
-            toast('subject deleted', 'trash-2');
+            toast('stack deleted', 'trash-2');
         }
 
         function hubProgressHTML() {
@@ -1275,8 +1275,8 @@
                         </div>`).join('')}
                     <div class="col-span-2 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
                         <p class="text-sm font-semibold">Recall accuracy</p>
-                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">${valid ? Math.round(successes*100/valid)+'% actual · '+Math.round(predicted*100/valid)+'% predicted · '+valid+' review attempts' : 'Available after graded long-term reviews.'}</p>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Learning steps and unrated legacy history are excluded. The target is a probability, not a test score.</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">${valid ? Math.round(successes*100/valid)+'% actual · '+Math.round(predicted*100/valid)+'% predicted · '+valid+' review attempts' : 'No graded long-term reviews yet.'}</p>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Long-term graded reviews only. Target = recall probability.</p>
                     </div>
                 </div>
             `;
@@ -1284,7 +1284,7 @@
 
         function personalForecastHTML() {
             const eligible=state.cards.filter(c=>c.srs?.card?.state===2 && window.FlySchedule?.validSrs(c.srs));
-            if(!eligible.length)return `<div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80"><p class="text-sm font-semibold">Personal recall forecast</p><p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Available once a card completes its learning steps.</p></div>`;
+            if(!eligible.length)return `<div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80"><p class="text-sm font-semibold">Personal recall forecast</p><p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Available after learning steps.</p></div>`;
             const card=eligible.find(c=>c.id===state.forecastCardId)||eligible[0];
             state.forecastCardId=card.id;
             let f=null;try{f=FlySchedule.forecast(card,new Date(),state.retention);}catch(_){}
@@ -1311,7 +1311,7 @@
                         <path d="M${nowX} 13 V118" stroke="#64748B" stroke-width="1.5" fill="none"/>
                         <g font-size="9" fill="currentColor" opacity=".7"><text x="34" y="134">Day 0</text><text x="304" y="134" text-anchor="end">Day ${Number(f.horizon.toFixed(1))}</text></g>
                     </svg>
-                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Solid vertical: now · Dashed vertical: due · Dotted horizontal: current ${Math.round(state.retention*100)}% target. Due dates reflect the settings at the last graded review. FSRS estimates are not guarantees.</p>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Vertical: solid = now, dashed = due. Dotted: ${Math.round(state.retention*100)}% target. Due dates use the last review’s settings. Estimates only.</p>
                 </section>`;
         }
 
@@ -1323,7 +1323,7 @@
                     <section aria-labelledby="curve-title" class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
                         <div>
                             <h2 id="curve-title" class="text-sm font-semibold text-slate-900 dark:text-slate-100">Forgetting curve</h2>
-                            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">Explore how successful spaced reviews slow forgetting. Both lines use the FSRS-6 memory model.</p>
+                            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">FSRS-6 simulation</p>
                         </div>
                         <div class="grid grid-cols-2 gap-2 text-xs">
                             <label for="curve-target" class="font-medium">Recall target
@@ -1338,7 +1338,7 @@
                                 </select>
                             </label>
                         </div>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Higher targets generally mean more frequent reviews. Simulation only; your actual schedule is unchanged.</p>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Higher targets usually mean more reviews. Your schedule is unchanged.</p>
                             <div class="flex flex-wrap items-center gap-2">
                                 <button id="curve-play" type="button" aria-label="Play animation" data-action="toggleCurvePlayback" class="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-white dark:text-slate-900">Play</button>
                                 <button type="button" data-action="restartCurve" class="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 text-xs font-medium text-slate-700 dark:text-slate-200">Restart</button>
@@ -1370,7 +1370,7 @@
                         </div>
                         <details class="text-[11px] text-slate-500 dark:text-slate-400">
                             <summary class="cursor-pointer font-medium min-h-[44px] flex items-center">Model &amp; evidence</summary>
-                            <p class="leading-relaxed">A simulated card has completed its learning steps. Each scheduled review is rated Good and assumed successful. The model resets estimated recall to 100% after a successful review and updates memory stability. The horizontal axis uses real elapsed days. Actual recall varies; this is not a guarantee or a universal ideal schedule.</p>
+                            <p class="leading-relaxed">Example card after learning steps; each review is rated Good. FSRS resets estimated recall to 100% after successful reviews and updates stability. Real elapsed days; estimates, not guarantees.</p>
                             <p class="mt-2 leading-relaxed"><a class="underline" href="https://github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm/0eb4a73e143e81ab9b1fea6c6f8e431762902956" target="_blank" rel="noopener noreferrer">FSRS model</a> · <a class="underline" href="https://pubmed.ncbi.nlm.nih.gov/19076480/" target="_blank" rel="noopener noreferrer">Spacing (Cepeda et al., 2008)</a> · <a class="underline" href="https://pubmed.ncbi.nlm.nih.gov/16507066/" target="_blank" rel="noopener noreferrer">Retrieval practice (Roediger &amp; Karpicke, 2006)</a></p>
                         </details>
                     </section>
@@ -1384,7 +1384,7 @@
             if (auth.phase === 'loading') {
                 return `
                     <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] shadow-sm">
-                        <p class="text-xs text-slate-400 lowercase">account</p>
+                        <p class="text-xs text-slate-400 lowercase">Loading…</p>
                     </div>
                 `;
             }
@@ -1392,8 +1392,7 @@
                 return `
                     <div class="space-y-3">
                         <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] shadow-sm space-y-3">
-                            <p class="text-sm font-medium lowercase">account</p>
-                            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">${auth.localOnly ? "Sign in to separate your study data on this browser. Cross-device sync is unavailable here." : "Sign in to sync study data across devices."}</p>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">${auth.localOnly ? "Sign in for a separate profile. Browser-only; no device sync." : "Sign in to sync across devices."}</p>
                             <label for="fly-username" class="block text-sm font-medium">Username</label>
                             <input id="fly-username" type="text" maxlength="20" autocomplete="username" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
                             <p class="fly-username-error text-xs text-red-500 min-h-[1rem]"></p>
@@ -1423,7 +1422,7 @@
                         <p class="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">signed in</p>
                         <p class="font-display font-semibold text-sm">${esc(name)}</p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 break-all">${esc(email)}</p>
-                        <p class="text-xs text-slate-500 dark:text-slate-400 pt-2 leading-relaxed">${auth.localOnly ? "Cards are stored in this browser, not in Google. Download a backup in settings." : state.dirty ? "Changes waiting to sync." : "Study data syncs when connected."}</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 pt-2 leading-relaxed">${auth.localOnly ? "Stored in this browser, not Google. Back up in Settings." : state.dirty ? "Sync pending." : "Syncs when connected."}</p>
                     </div>
                     <button type="button" data-action="flySignOut" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.07] text-xs font-semibold lowercase">sign out</button>
                 </div>
@@ -1445,7 +1444,7 @@
                             <option value="0.9" ${state.retention===0.9?'selected':''}>90% · Recommended</option>
                             <option value="0.95" ${state.retention===0.95?'selected':''}>95% · Higher workload</option>
                         </select>
-                        <p class="text-xs text-slate-500 dark:text-slate-400">FSRS sets the next review using your rating and target. Changes apply to future ratings, not existing due dates.</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400">Applies to future reviews only; existing due dates stay unchanged.</p>
                     </div>
                     <button type="button" data-action="downloadBackup" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold">Download study backup</button>
                     <label class="block text-center w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold cursor-pointer">Import study backup<input id="fly-import-backup" type="file" accept=".json,application/json" class="sr-only"></label>
@@ -1505,7 +1504,7 @@
                     <div class="space-y-2">
                         <h3 class="font-display font-bold text-base">Reset Data</h3>
                         <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                            Are you sure you want to reset all app data? This action cannot be undone.
+                            Permanently deletes all stacks, cards and review history.
                         </p>
                     </div>
                     <div class="flex justify-end gap-2 flex-wrap">
@@ -1652,7 +1651,7 @@
             const sim = buildCurveSimulation(target,horizon);
             curvePlayer.simulation = sim;
             const days=sim.segments.slice(1).map(s=>Number(s.day.toFixed(1)));
-            document.getElementById('curve-review-days').textContent=days.length?'Simulated review days: '+days.join(', '):'No review due within this time span.';
+            document.getElementById('curve-review-days').textContent=days.length?'Review days: '+days.join(', '):'No reviews due.';
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
             canvas.width = Math.max(1, Math.round(rect.width * dpr));
             canvas.height = Math.max(1, Math.round(rect.height * dpr));

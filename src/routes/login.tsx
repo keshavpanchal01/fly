@@ -16,7 +16,7 @@ function Login() {
         <p className="font-display text-2xl font-extrabold tracking-[0.18em] text-slate-900 dark:text-white">
           fly
         </p>
-        <p className="text-sm text-slate-500 dark:text-slate-400">Sign in to keep your flashcards with you.</p>
+        <p className="text-sm text-slate-500 dark:text-slate-400">Sync your flashcards.</p>
         <button
           type="button"
           onClick={() => signIn("grok-google", { callbackURL: "/" })}
