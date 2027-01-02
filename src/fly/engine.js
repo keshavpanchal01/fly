@@ -18,7 +18,9 @@
             reviseQueue: [],
             reviseIndex: 0,
             flipped: false,
+            retention: 0.9,
             curveRaf: null,
+            forecastCardId: null,
             deletedStackIds: [],
             deletedCardIds: [],
             userTouched: false,
@@ -62,51 +64,28 @@
             return Math.round((now - base) / 86400000);
         }
 
-        function milestonesUpTo(maxDay) {
-            const list = [1, 3, 7, 30];
-            let day = 60;
-            const limit = Math.max(maxDay + 60, 90);
-            while (day <= limit) {
-                list.push(day);
-                day += 30;
+        function evaluateCard(card, now = new Date()) {
+            try {
+                if (!window.FlySchedule) throw Error('Scheduler not loaded');
+                const due = FlySchedule.due(card, now);
+                const expired = due.getTime() <= now.getTime();
+                const overdue = expired && startOfLocalDay(due).getTime() < startOfLocalDay(now).getTime();
+                const status = overdue ? 'overdue' : expired ? 'due' : 'upcoming';
+                return {due, status, countdown: overdue ? 'overdue' : expired ? 'due now' : 'in ' + FlySchedule.interval(due.toISOString(),now),
+                    laterToday: !expired && todayISO() === localDateISO(due)};
+            } catch (_) {
+                // Never discard or guess a damaged review record.
+                return {due:null,status:'invalid',countdown:'schedule unavailable',laterToday:false};
             }
-            return list;
         }
-
-        function evaluateCard(card) {
-            const ageDays = Math.max(0, daysSince(card.creationDate));
-            const done = new Set(Array.isArray(card.completedMilestones) ? card.completedMilestones : []);
-            const schedule = milestonesUpTo(ageDays);
-
-            const overdue = [];
-            const dueToday = [];
-            let nextMilestone = null;
-
-            for (const m of schedule) {
-                if (done.has(m)) continue;
-                if (m < ageDays) overdue.push(m);
-                else if (m === ageDays) dueToday.push(m);
-                else if (nextMilestone === null) nextMilestone = m;
-            }
-
-            let status = 'upcoming';
-            if (overdue.length > 0) status = 'overdue';
-            else if (dueToday.length > 0) status = 'due';
-
-            const actionableMilestone = overdue.length > 0 ? overdue[0] : (dueToday.length > 0 ? dueToday[0] : null);
-            const countdown = status === 'overdue'
-                ? 'overdue'
-                : (status === 'due' ? 'today' : (nextMilestone !== null ? `in ${nextMilestone - ageDays}d` : 'done'));
-
-            return {
-                ageDays,
-                status,
-                overdue,
-                dueToday,
-                actionableMilestone,
-                nextMilestone,
-                countdown
-            };
+        function localDateISO(d) {
+            return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+        }
+        function isDue(ev) { return ev.status === 'due' || ev.status === 'overdue'; }
+        function usableDueCards(stackId) {
+            const now = new Date();
+            return state.cards.filter(c=>c.stackId===stackId && isDue(evaluateCard(c,now)))
+                .sort((a,b)=>evaluateCard(a,now).due-evaluateCard(b,now).due);
         }
 
         /* ---------------- Storage ---------------- */
@@ -174,6 +153,7 @@
                     state.cards = (Array.isArray(parsed.cards) ? parsed.cards : []).filter(c => c && safeId(c.id) && safeId(c.stackId));
                     state.deletedStackIds = (Array.isArray(parsed.deletedStackIds) ? parsed.deletedStackIds : []).filter(t => t && safeId(t.id));
                     state.deletedCardIds = (Array.isArray(parsed.deletedCardIds) ? parsed.deletedCardIds : []).filter(t => t && safeId(t.id));
+                    state.retention = Number(parsed.retentionTarget) === 0.95 ? 0.95 : 0.9;
                     state.userTouched = Boolean(parsed.userTouched);
                     state.dirty = Boolean(parsed.dirty);
                     state.syncedAt = parsed.syncedAt || null;
@@ -188,6 +168,8 @@
             state.cards = [];
             state.deletedStackIds = [];
             state.deletedCardIds = [];
+            state.retention = 0.9;
+            state.forecastCardId = null;
             state.userTouched = false;
             state.dirty = false;
             state.syncedAt = null;
@@ -198,9 +180,21 @@
         function saveData(opts) {
             state.storageError = false;
             try {
+                if ((!opts?.silent || opts?.mergeLocal) && window.FlySchedule) {
+                    const raw = localStorage.getItem(activeStorageKey);
+                    if (raw) {
+                        const remote = JSON.parse(raw);
+                        if (remote && Array.isArray(remote.stacks) && Array.isArray(remote.cards) && remote.userTouched) {
+                            const merged = mergeState(state,remote);
+                            state.stacks=merged.stacks;state.cards=merged.cards;
+                            state.deletedStackIds=merged.deletedStackIds;state.deletedCardIds=merged.deletedCardIds;state.clearedAt=merged.clearedAt;
+                        }
+                    }
+                }
                 localStorage.setItem(activeStorageKey, JSON.stringify({
                     stacks: state.stacks,
                     cards: state.cards,
+                    retentionTarget: state.retention,
                     deletedStackIds: state.deletedStackIds,
                     deletedCardIds: state.deletedCardIds,
                     userTouched: state.userTouched,
@@ -338,7 +332,7 @@
         }
 
         function homeTemplate() {
-            const due = state.cards.filter(c => evaluateCard(c).status !== 'upcoming').length;
+            const due = state.cards.filter(c => isDue(evaluateCard(c))).length;
             return `
                 <div id="home-stage" class="relative flex-1 flex flex-col justify-center items-center gap-5 animate-glide-in w-full">
                     <canvas id="home-scene" class="absolute inset-0 w-full h-full pointer-events-none select-none" aria-hidden="true"></canvas>
@@ -857,7 +851,8 @@
                 answer: a,
                 creationDate: todayISO(),
                 completedMilestones: [],
-                history: []
+                history: [],
+                ...(window.FlySchedule ? {srs:FlySchedule.newSchedule(new Date())} : {})
             };
             markTouched(card);
             state.cards.unshift(card);
@@ -900,34 +895,33 @@
 
         function startRevise(stackId) {
             state.revisingStackId = stackId;
-            state.reviseQueue = state.cards
-                .filter(c => c.stackId === stackId && ['due', 'overdue'].includes(evaluateCard(c).status))
-                .sort((a, b) => {
-                    const ea = evaluateCard(a);
-                    const eb = evaluateCard(b);
-                    if (ea.status === 'overdue' && eb.status !== 'overdue') return -1;
-                    if (ea.status !== 'overdue' && eb.status === 'overdue') return 1;
-                    return (ea.actionableMilestone || 0) - (eb.actionableMilestone || 0);
-                });
+            state.reviseQueue = usableDueCards(stackId);
             state.reviseIndex = 0;
             state.flipped = false;
         }
 
         function reviseSessionTemplate() {
             if (state.reviseIndex >= state.reviseQueue.length) {
+                const now = new Date();
+                const pending = state.cards.filter(c=>c.stackId===state.revisingStackId).map(c=>evaluateCard(c,now)).filter(e=>e.due).sort((a,b)=>a.due-b.due)[0];
+                const nextText = pending ? (isDue(pending) ? 'More cards are due now.' : 'Next review ' + pending.countdown + '.') : 'No scheduled cards in this stack.';
+                const due = pending && isDue(pending);
                 return `
                     <div class="flex-1 flex flex-col justify-center items-center text-center gap-4 animate-glide-in w-full">
                         <div class="w-12 h-12 rounded-full bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center">
                             <i data-lucide="check" class="w-5 h-5"></i>
                         </div>
-                        <p class="font-display font-bold text-base lowercase">session complete</p>
+                        <p class="font-display font-bold text-base lowercase">session complete</p><p class="text-xs text-slate-500 dark:text-slate-400">${esc(nextText)}</p>${due ? `<button type="button" data-action="setView" data-arg="revise" data-stack="${safeId(state.revisingStackId)}" class="min-h-[44px] px-5 rounded-full bg-slate-100 dark:bg-slate-700 text-xs font-semibold">Review due cards</button>` : ""}
                         <button type="button" data-action="setView" data-arg="home" class="min-h-[44px] min-w-[120px] px-7 py-3 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">done</button>
                     </div>
                 `;
             }
 
-            const card = state.reviseQueue[state.reviseIndex];
+            const card = state.cards.find(c=>c.id===state.reviseQueue[state.reviseIndex]?.id);
+            if (!card) {state.reviseIndex++;return reviseSessionTemplate();}
             const ev = evaluateCard(card);
+            let outcomes=null; const previewAt=new Date();
+            try {outcomes=FlySchedule.preview(card,previewAt,state.retention);} catch (_) {}
             const left = state.reviseQueue.length - state.reviseIndex;
 
             return `
@@ -954,13 +948,16 @@
                         </div>
                     </div>
 
-                    <button
-                        type="button"
-                        data-action="markRevised"
-                        class="revise-mark-btn mt-6 w-full py-4 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-display font-bold text-sm tracking-[0.14em] fly-card hover:-translate-y-0.5 active:scale-[0.99] transition-all"
-                    >
-                        MARK REVISED
-                    </button>
+                    <div class="revise-mark-btn mt-4 w-full space-y-2">
+                        <p id="review-rating-hint" class="text-xs text-center text-slate-500 dark:text-slate-400">Try to recall, then reveal the answer.</p>
+                        <div id="review-grades" role="group" aria-label="Rate recall" class="revise-grades grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            ${[{n:1,title:'Again',label:'Incorrect or missed'},{n:2,title:'Hard',label:'Correct with effort'},{n:3,title:'Good',label:'Correct'},{n:4,title:'Easy',label:'Effortless'}].map(g=>`
+                                <button type="button" data-action="rateReview" data-arg="${g.n}" data-ready="${outcomes?1:0}" ${state.flipped&&outcomes?'':'disabled'} aria-label="${g.title}: ${g.label}${outcomes?', next '+FlySchedule.interval(outcomes[g.n].due,previewAt):''}" class="review-grade min-h-[54px] py-2 px-2 rounded-xl text-xs font-semibold border border-slate-200/80 dark:border-slate-700/80 ${g.n===3?'bg-slate-900 text-white dark:bg-white dark:text-slate-900':'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100'} disabled:opacity-50">
+                                    <span class="block text-sm">${g.title}</span><span class="block text-[11px] font-medium opacity-75 mt-0.5">${outcomes?FlySchedule.interval(outcomes[g.n].due,previewAt):'—'}</span>
+                                </button>`).join('')}
+                        </div>
+                        <p class="text-[11px] text-center text-slate-500 dark:text-slate-400">Again = incorrect · Hard = correct with effort · Good = correct · Easy = effortless.</p>
+                    </div>
                 </div>
             `;
         }
@@ -972,38 +969,47 @@
             const card = state.reviseQueue[state.reviseIndex]; const el = document.getElementById('revise-card');
             if (el && card) { el.setAttribute('aria-pressed',String(state.flipped)); el.setAttribute('aria-label',(state.flipped ? 'Answer: ' + card.answer : 'Question: ' + card.question) + '. Activate to flip.'); }
             if (inner) { inner.children[0].setAttribute('aria-hidden', String(state.flipped)); inner.children[1].setAttribute('aria-hidden',String(!state.flipped)); }
+            const hint = document.getElementById('review-rating-hint');
+            if (hint) hint.textContent = state.flipped ? 'Rate how well you recalled before revealing.' : 'Try to recall, then reveal the answer.';
+            document.querySelectorAll('#review-grades button').forEach(b=>{b.disabled=!state.flipped || b.dataset.ready!=='1' || !window.FlySchedule;});
+
         }
 
-        function markRevised() {
+        function rateReview(value) {
+            const grade = Number(value);
             const card = state.cards.find(c => c.id === state.reviseQueue[state.reviseIndex]?.id);
-            if (!card || actionPending) return;
-            actionPending = true;
+            if (!card || actionPending || !state.flipped || ![1,2,3,4].includes(grade)) return;
+            const now = new Date();
+            try {
+                const disk = JSON.parse(localStorage.getItem(activeStorageKey)||'null');
+                const latest = disk?.cards?.find(c=>c.id===card.id);
+                if (!latest || JSON.stringify(latest.srs||null)!==JSON.stringify(card.srs||null)) {
+                    toast('Study data changed in another tab. Refresh and review again.','alert-circle');
+                    return;
+                }
+            } catch (_) { toast('Storage unavailable; export your study data before continuing.','alert-circle'); return; }
+            if (!isDue(evaluateCard(card,now))) {toast('Card is not due yet','alert-circle');state.reviseIndex++;state.flipped=false;renderView();return;}
             const owner = activeStorageKey, index = state.reviseIndex, stack = state.revisingStackId;
-            const ev = evaluateCard(card);
-            const milestone = ev.actionableMilestone;
-
+            let result;
+            try {result = FlySchedule.rate(card,grade,now,state.retention);}
+            catch (err) {toast('Could not schedule review: ' + err.message,'alert-circle');return;}
+            // Persist the rating immediately; animation is only visual.
+            actionPending = true;
+            card.srs = result;
+            markTouched(card);
+            saveData();
+            document.querySelectorAll('#review-grades button').forEach(b=>b.disabled=true);
             const el = document.getElementById('revise-card');
             if (el) el.classList.add('animate-fly-away');
-
+            const next = FlySchedule.interval(result.card.due, now);
             setTimeout(() => {
                 actionPending = false;
-                if (owner !== activeStorageKey || !state.cards.includes(card)) return;
-                if (milestone !== null && !card.completedMilestones.includes(milestone)) {
-                    card.completedMilestones.push(milestone);
-                    card.history.push({ milestone, completedAt: todayISO() });
-                }
-                markTouched(card);
-                saveData();
-
-                if (state.view !== 'revise' || state.revisingStackId !== stack || state.reviseIndex !== index) return;
-                const updated = evaluateCard(card);
-                if (updated.status !== 'due' && updated.status !== 'overdue') {
-                    state.reviseIndex += 1;
-                }
+                if (owner !== activeStorageKey || state.view !== 'revise' || state.revisingStackId !== stack || state.reviseIndex !== index) return;
+                state.reviseIndex += 1;
                 state.flipped = false;
-                toast('revised');
+                toast('Next review in ' + next);
                 renderView();
-            }, 290);
+            }, window.matchMedia('(prefers-reduced-motion: reduce)').matches?0:290);
         }
 
         /* ---------------- fly hub Drawer ---------------- */
@@ -1139,7 +1145,7 @@
                         return `
                             <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] space-y-2 shadow-sm min-w-0">
                                 <div class="flex items-center justify-between gap-2">
-                                    <span class="text-xs font-medium ${color}">${ev.countdown}</span>
+                                    <span class="text-xs font-medium ${color}" title="${ev.due?esc(ev.due.toLocaleString()):''}">${ev.countdown}</span>
                                     <div class="flex items-center gap-1 flex-shrink-0 -my-3 -mr-2">
                                         <button type="button" data-action="openEditDialog" data-arg="${safeId(card.id)}" aria-label="Edit card" class="w-11 h-11 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
                                         <button type="button" data-action="deleteCard" data-arg="${safeId(card.id)}" aria-label="Delete card" class="w-11 h-11 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
@@ -1147,6 +1153,7 @@
                                 </div>
                                 <p class="text-sm font-medium break-words">${esc(card.question)}</p>
                                 <p class="text-xs text-slate-500 dark:text-slate-400 break-words">${esc(card.answer)}</p>
+                                ${card.srs?.card?.state===2 ? `<button type="button" data-action="viewCardCurve" data-arg="${safeId(card.id)}" class="min-h-[44px] text-xs font-medium underline text-slate-600 dark:text-slate-300">Recall forecast</button>` : ''}
                             </div>
                         `;
                     }).join('')}
@@ -1247,25 +1254,64 @@
         }
 
         function hubProgressHTML() {
-            let dueToday = 0;
-            let totalOverdue = 0;
+            let dueNow = 0, overdue = 0, later = 0, valid = 0, successes = 0, predicted = 0;
             for (const c of state.cards) {
                 const ev = evaluateCard(c);
-                if (ev.status === 'due') dueToday += 1;
-                if (ev.status === 'overdue') totalOverdue += 1;
+                if (ev.status === 'due') dueNow++;
+                if (ev.status === 'overdue') overdue++;
+                if (ev.laterToday) later++;
+                for (const r of c.srs?.reviews || []) {
+                    if (r.priorState === 2 && typeof r.predictedRecall === 'number') {
+                        valid++; if (r.rating > 1) successes++; predicted += r.predictedRecall;
+                    }
+                }
             }
             return `
                 <div class="grid grid-cols-2 gap-3 sm:gap-4">
-                    <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
-                        <p class="font-display font-bold text-3xl">${dueToday}</p>
-                        <p class="text-xs text-slate-500 mt-1">Due Today</p>
-                    </div>
-                    <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
-                        <p class="font-display font-bold text-3xl text-red-500">${totalOverdue}</p>
-                        <p class="text-xs text-slate-500 mt-1">Total Overdue</p>
+                    ${[['Due now',dueNow],['Overdue',overdue],['Later today',later],['Review target',Math.round(state.retention*100)+'%']].map(([label,count])=>`
+                        <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
+                            <p class="font-display font-bold text-3xl">${count}</p>
+                            <p class="text-xs text-slate-500 mt-1">${label}</p>
+                        </div>`).join('')}
+                    <div class="col-span-2 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
+                        <p class="text-sm font-semibold">Recall accuracy</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">${valid ? Math.round(successes*100/valid)+'% actual · '+Math.round(predicted*100/valid)+'% predicted · '+valid+' review attempts' : 'Available after graded long-term reviews.'}</p>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Learning steps and unrated legacy history are excluded. The target is a probability, not a test score.</p>
                     </div>
                 </div>
             `;
+        }
+
+        function personalForecastHTML() {
+            const eligible=state.cards.filter(c=>c.srs?.card?.state===2 && window.FlySchedule?.validSrs(c.srs));
+            if(!eligible.length)return `<div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80"><p class="text-sm font-semibold">Personal recall forecast</p><p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Available once a card completes its learning steps.</p></div>`;
+            const card=eligible.find(c=>c.id===state.forecastCardId)||eligible[0];
+            state.forecastCardId=card.id;
+            let f=null;try{f=FlySchedule.forecast(card,new Date(),state.retention);}catch(_){}
+            if(!f)return '';
+            const x=t=>24+t*280,y=p=>10+(1-p)*100;
+            const path=f.points.map(([t,p],i)=>(i?'L':'M')+x(t).toFixed(2)+' '+y(p).toFixed(2)).join(' ');
+            const dueX=x(f.dueDays/f.horizon).toFixed(2);
+            const nowX=x(f.elapsed/f.horizon).toFixed(2);
+            return `
+                <section class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
+                    <label for="fly-forecast-card" class="block text-sm font-semibold">Personal recall forecast</label>
+                    <select id="fly-forecast-card" class="w-full min-h-[44px] text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-xl px-2">
+                        ${eligible.map(c=>`<option value="${safeId(c.id)}" ${card.id===c.id?'selected':''}>${esc(c.question.slice(0,100))}</option>`).join('')}
+                    </select>
+                    <div class="grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-300">
+                        <div><strong class="block text-xl text-slate-900 dark:text-white">${Math.round(f.predicted*100)}%</strong>Estimated recall now</div>
+                        <div><strong class="block text-sm text-slate-900 dark:text-white">${esc(new Date(f.due).toLocaleString())}</strong>Scheduled review</div>
+                    </div>
+                    <svg viewBox="0 0 320 130" class="w-full" role="img" aria-label="Predicted recall decay after the last review. The two vertical markers show now and the scheduled review.">
+                        <path d="M24 10 H304 M24 60 H304 M24 110 H304" stroke="currentColor" opacity=".14" fill="none"/>
+                        <path d="${path}" stroke="currentColor" stroke-width="2.5" fill="none"/>
+                        <path d="M${dueX} 10 V110" stroke="#E05A5A" stroke-dasharray="4 3" fill="none"/>
+                        <path d="M${nowX} 10 V110" stroke="#64748B" stroke-width="1.5" fill="none"/>
+                        <g font-size="9" fill="currentColor" opacity=".7"><text x="24" y="124">Last review</text><text x="304" y="124" text-anchor="end">${Math.round(f.horizon)} days</text></g>
+                    </svg>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Solid marker: now · Dashed marker: due. FSRS estimate, not guaranteed recall.</p>
+                </section>`;
         }
 
         function hubCurveHTML() {
@@ -1274,7 +1320,7 @@
                     <section aria-labelledby="curve-title" class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
                         <div>
                             <h2 id="curve-title" class="text-sm font-semibold text-slate-900 dark:text-slate-100">Forgetting curve</h2>
-                            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">Spaced reviews on days 1, 3, 7 and 30 can strengthen recall and slow forgetting.</p>
+                            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">Example review days: 1, 3, 7 and 30. Fly now calculates each card's actual interval using FSRS and your recall rating.</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                                 <button id="curve-play" type="button" aria-label="Play animation" data-action="toggleCurvePlayback" class="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-white dark:text-slate-900">Play</button>
@@ -1302,6 +1348,7 @@
                                 <p class="text-[11px] text-slate-500 dark:text-slate-400">Drag the timeline to explore each review. Dots mark reviews; this model is illustrative, not a personal prediction.</p>
                         </div>
                     </section>
+                    <div id="fly-personal-forecast">${personalForecastHTML()}</div>
                 </div>
             `;
         }
@@ -1366,6 +1413,14 @@
                         <button type="button" data-action="toggleTheme" aria-pressed="${dark}" class="min-w-[64px] min-h-[44px] px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-white/[0.08] text-xs font-semibold lowercase transition-colors">${dark ? 'on' : 'off'}</button>
                     </div>
 
+                    <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] space-y-2">
+                        <label for="fly-retention" class="text-sm font-medium">Recall target</label>
+                        <select id="fly-retention" class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs">
+                            <option value="0.9" ${state.retention===0.9?'selected':''}>90% · Recommended</option>
+                            <option value="0.95" ${state.retention===0.95?'selected':''}>95% · Higher workload</option>
+                        </select>
+                        <p class="text-xs text-slate-500 dark:text-slate-400">FSRS sets the next review using your rating and target. Changes apply to future ratings, not existing due dates.</p>
+                    </div>
                     <button type="button" data-action="downloadBackup" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold">Download study backup</button>
                     <label class="block text-center w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold cursor-pointer">Import study backup<input id="fly-import-backup" type="file" accept=".json,application/json" class="sr-only"></label>
                     <button type="button" data-action="openResetConfirmDialog" class="w-full py-3.5 rounded-2xl border border-red-200/80 dark:border-red-900/50 text-red-600 dark:text-red-400 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
@@ -1376,7 +1431,7 @@
         }
 
         function downloadBackup() {
-            const blob = new Blob([JSON.stringify({version:1, exportedAt:new Date().toISOString(), stacks:state.stacks,cards:state.cards},null,2)], {type:'application/json'});
+            const blob = new Blob([JSON.stringify({version:2, exportedAt:new Date().toISOString(), retentionTarget:state.retention, stacks:state.stacks,cards:state.cards},null,2)], {type:'application/json'});
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a'); a.href = url; a.download = 'fly-backup-' + todayISO() + '.json';
             document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1393,7 +1448,7 @@
                 if (owner !== activeStorageKey) return;
                 const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(value) && Number.isFinite(Date.parse(value));
                 const validText = (value,max) => typeof value === 'string' && value.trim() && value.length <= max;
-                if (data?.version !== 1 || !Array.isArray(data.stacks) || !Array.isArray(data.cards)) throw Error('invalid backup format');
+                if (![1,2].includes(data?.version) || !Array.isArray(data.stacks) || !Array.isArray(data.cards)) throw Error('invalid backup format');
                 if (data.stacks.length > 10000 || data.cards.length > 50000) throw Error('backup too large');
                 const seenStacks = new Set(), seenCards = new Set();
                 for (const st of data.stacks) {
@@ -1404,7 +1459,7 @@
                     if (!card || typeof card.id !== 'string' || !safeId(card.id) || seenCards.has(card.id) || !seenStacks.has(card.stackId) ||
                         !validText(card.question,20000) || !validText(card.answer,20000) || !validDate(card.creationDate) ||
                         !Array.isArray(card.completedMilestones) || !card.completedMilestones.every(n=>Number.isInteger(n)&&n>0) ||
-                        !Array.isArray(card.history) || !card.history.every(h=>h && Number.isInteger(h.milestone)&&h.milestone>0&&validDate(h.completedAt))) throw Error('invalid card');
+                        !Array.isArray(card.history) || !card.history.every(h=>h && Number.isInteger(h.milestone)&&h.milestone>0&&validDate(h.completedAt)) || (card.srs!=null && (!window.FlySchedule||!FlySchedule.validSrs(card.srs)))) throw Error('invalid card');
                     seenCards.add(card.id);
                 }
                 const oldStacks = new Set(state.stacks.map(x=>x.id)), oldCards = new Set(state.cards.map(x=>x.id));
@@ -1413,7 +1468,7 @@
                 if (!stacks.length && !cards.length) { toast('No new cards or stacks'); return; }
                 const stamp = markTouched();
                 state.stacks.push(...stacks.map(st=>({id:st.id,name:st.name,createdAt:st.createdAt,updatedAt:stamp})));
-                state.cards.push(...cards.map(c=>({id:c.id,stackId:c.stackId,question:c.question,answer:c.answer,creationDate:c.creationDate,completedMilestones:c.completedMilestones,history:c.history.map(h=>({milestone:h.milestone,completedAt:h.completedAt})),updatedAt:stamp})));
+                state.cards.push(...cards.map(c=>({id:c.id,stackId:c.stackId,question:c.question,answer:c.answer,creationDate:c.creationDate,completedMilestones:c.completedMilestones,history:c.history.map(h=>({milestone:h.milestone,completedAt:h.completedAt})),...(c.srs ? {srs:JSON.parse(JSON.stringify(c.srs))} : {}),updatedAt:stamp})));
                 saveData(); refreshVisible(); toast('Imported ' + cards.length + ' cards and ' + stacks.length + ' stacks');
             } catch (_) { toast('Invalid backup — nothing imported','alert-circle'); }
         }
@@ -1706,7 +1761,7 @@
         function refreshVisible() {
             if (state.view === 'revise' && !state.revisingStackId) renderView();
             const summary = document.getElementById('home-summary');
-            if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c => evaluateCard(c).status !== 'upcoming').length + ' cards to review · ' + state.stacks.length + ' stacks';
+            if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c => isDue(evaluateCard(c))).length + ' cards to review · ' + state.stacks.length + ' stacks';
             const hub = document.getElementById('hub-overlay');
             if (hub && !hub.classList.contains('hidden') && !hub.contains(document.activeElement?.closest('input,textarea'))) renderHubBody();
         }
@@ -1745,7 +1800,15 @@
                 if (tomb && (!at || at <= tomb)) continue;
                 const prev = map.get(item.id);
                 const prevAt = prev ? (prev.updatedAt || prev.createdAt || prev.creationDate || '') : null;
-                if (!prev || at >= prevAt) map.set(item.id, item);
+                if (!prev) map.set(item.id,item);
+                else {
+                    const newer = at >= prevAt ? item : prev;
+                    const older = newer===item ? prev : item;
+                    if (window.FlySchedule && (older.srs||newer.srs)) {
+                        const mergedSrs=FlySchedule.merge(older.srs,newer.srs);
+                        map.set(item.id,{...newer,...(mergedSrs?{srs:mergedSrs}:{})});
+                    } else map.set(item.id,newer);
+                }
             }
             return [...map.values()];
         }
@@ -2083,11 +2146,11 @@
                 setView: (v, stk) => { if (['home','create','revise'].includes(v)) setView(v, safeId(stk) || null); },
                 selectStack: (v) => { state.selectedStackId = safeId(v) || null; renderHubBody(); resetHubScroll(); },
                 openSaveStackDialog, createStackAndSave, saveCardToStack: (v) => saveCardToStack(safeId(v)),
-                toggleFlip, markRevised, openEditDialog: (v) => openEditDialog(safeId(v)),
+                toggleFlip, rateReview, openEditDialog: (v) => openEditDialog(safeId(v)),
                 saveEdit: (v) => saveEdit(safeId(v)), deleteCard: (v) => deleteCard(safeId(v)),
                 confirmDeleteCard: (v) => confirmDeleteCard(safeId(v)),
                 openDeleteStackDialog: (v) => openDeleteStackDialog(safeId(v)),
-                deleteStack: (v) => deleteStack(safeId(v)), toggleCurvePlayback, restartCurve: () => startCurvePlayback(true),
+                deleteStack: (v) => deleteStack(safeId(v)), viewCardCurve: (v) => {state.forecastCardId=safeId(v);switchHubTab("curve");requestAnimationFrame(()=>document.getElementById("fly-personal-forecast")?.scrollIntoView({block:"start"}));}, toggleCurvePlayback, restartCurve: () => startCurvePlayback(true),
                 flySignInGoogle, flySignOut, flySubmitUsername, toggleTheme,
                 openResetConfirmDialog, confirmResetData, downloadBackup
             };
@@ -2103,7 +2166,24 @@
             });
             document.addEventListener('visibilitychange', () => { if (document.hidden && curvePlayer.playing) stopCurvePlayback(); });
             document.addEventListener('input', event => { if (event.target.id !== 'fly-library-search') return; const q = event.target.value.trim().toLowerCase(); let count = 0; document.querySelectorAll('[data-stack-name]').forEach(el => {const show=el.dataset.stackName.toLowerCase().includes(q); el.classList.toggle('hidden',!show); if(show) count++;}); document.getElementById('fly-no-results')?.classList.toggle('hidden',count>0); });
-            document.addEventListener('change', event => { if (event.target.id === 'fly-import-backup') void importBackup(event.target); });
+            document.addEventListener('change', event => {
+                if (event.target.id === 'fly-import-backup') void importBackup(event.target);
+                if (event.target.id === 'fly-forecast-card') {state.forecastCardId=safeId(event.target.value);const forecast=document.getElementById('fly-personal-forecast');if(forecast)forecast.innerHTML=personalForecastHTML();document.getElementById('fly-forecast-card')?.focus({preventScroll:true});}
+                if (event.target.id === 'fly-retention') {
+                    state.retention = Number(event.target.value)===0.95?0.95:0.9;
+                    saveData({silent:true,mergeLocal:true});
+                    toast('Recall target set to '+Math.round(state.retention*100)+'%');
+                }
+            });
+            // Update due counts as same-day steps mature, without interrupting a study card or draft.
+            setInterval(() => {
+                if (document.hidden || actionPending || document.activeElement?.matches('input,textarea,select')) return;
+                const summary = document.getElementById('home-summary');
+                if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c=>isDue(evaluateCard(c))).length + ' cards to review · ' + state.stacks.length + ' stacks';
+                if (state.view === 'revise' && (!state.revisingStackId || state.reviseIndex>=state.reviseQueue.length) && !document.activeElement?.matches('button')) renderView();
+                const hub = document.getElementById('hub-overlay');
+                if (hub && !hub.classList.contains('hidden') && state.hubTab==='progress') renderHubBody();
+            },30000);
             document.addEventListener('click', event => {
                 const control = event.target.closest?.('[data-action]');
                 if (!control || !document.getElementById('fly-root')?.contains(control) || !Object.hasOwn(actions, control.dataset.action) || control.disabled) return;

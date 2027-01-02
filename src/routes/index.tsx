@@ -6,6 +6,8 @@ import { getFlyProfile, pullFlyState, pushFlyState, setFlyUsername, type FlyPayl
 import { flyMarkup } from "@/fly/markup";
 import engineSource from "@/fly/engine.js?raw";
 import iconsSource from "@/fly/icons.js?raw";
+import fsrsSource from "@/fly/fsrs-v6.js?raw";
+import schedulerSource from "@/fly/scheduler.js?raw";
 
 type FlyPhase = "loading" | "signed_out" | "needs_username" | "ready";
 
@@ -165,6 +167,10 @@ function FlyAuthBridge() {
 
 function FlyMount() {
   useEffect(() => {
+    if (!document.getElementById("fly-scheduler")) {
+      const library = document.createElement("script"); library.textContent = fsrsSource; document.body.appendChild(library);
+      const adapter = document.createElement("script"); adapter.id = "fly-scheduler"; adapter.textContent = schedulerSource; document.body.appendChild(adapter);
+    }
     if (!document.getElementById("fly-engine")) {
       const script = document.createElement("script");
       script.id = "fly-engine";

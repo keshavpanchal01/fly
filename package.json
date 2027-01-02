@@ -20,7 +20,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test:fly": "node scripts/fly-static-smoke.mjs",
-    "build:static": "npm exec --yes --package=tailwindcss@3.4.17 -- tailwindcss -c tailwind.static.config.cjs -i src/fly/static.css -o public/fly.css --minify"
+    "build:static": "npm run vendor:fsrs && npm exec --yes --package=tailwindcss@3.4.17 -- tailwindcss -c tailwind.static.config.cjs -i src/fly/static.css -o public/fly.css --minify",
+    "vendor:fsrs": "node scripts/vendor-fsrs.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.4",
@@ -73,6 +74,7 @@
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.3.0",
+    "ts-fsrs": "5.4.2",
     "tw-animate-css": "^1.3.4",
     "typescript": "^5.7.0",
     "vaul": "^1.1.2",

@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
+import { cleanAdaptiveSchedule, mergeAdaptiveSchedules, type AdaptiveSchedule } from "@/lib/fly-srs";
 
 type Tomb = { id: string; at: string };
 
@@ -20,6 +21,7 @@ type Card = {
   creationDate: string;
   completedMilestones: number[];
   history: HistoryEntry[];
+  srs?: AdaptiveSchedule;
   updatedAt?: string;
 };
 
@@ -99,6 +101,8 @@ export function cleanFlyPayload(input: unknown): FlyPayload | null {
           .slice(0, 100)
       : [];
     const updatedAt = clip(row.updatedAt, 40);
+    const srs = row.srs == null ? null : cleanAdaptiveSchedule(row.srs);
+    if (row.srs != null && !srs) return null; // never silently discard adaptive history
     cards.push({
       id,
       stackId,
@@ -107,6 +111,7 @@ export function cleanFlyPayload(input: unknown): FlyPayload | null {
       creationDate,
       completedMilestones: milestones,
       history,
+      ...(srs ? {srs} : {}),
       ...(updatedAt ? { updatedAt } : {}),
     });
   }
@@ -142,6 +147,7 @@ function mergeRows<T extends { id: string; updatedAt?: string; createdAt?: strin
   incoming: T[],
   tombs: Map<string, string>,
   clearedAt: string | null,
+  merge?: (older: T, newer: T) => T,
 ): T[] {
   const map = new Map<string, T>();
   for (const item of [...existing, ...incoming]) {
@@ -151,7 +157,9 @@ function mergeRows<T extends { id: string; updatedAt?: string; createdAt?: strin
     const tomb = tombs.get(item.id);
     if (tomb && (!at || at <= tomb)) continue;
     const prev = map.get(item.id);
-    if (!prev || at >= stampOf(prev)) map.set(item.id, item);
+    if (!prev) map.set(item.id,item);
+    else if (at >= stampOf(prev)) map.set(item.id,merge ? merge(prev,item) : item);
+    else if (merge) map.set(item.id,merge(item,prev));
   }
   return [...map.values()];
 }
@@ -164,7 +172,10 @@ export function mergeFlyPayload(existing: FlyPayload | null, incoming: FlyPayloa
   const cardTombs = tombMap([...(existing.deletedCardIds || []), ...(incoming.deletedCardIds || [])]);
   const stacks = mergeRows(existing.stacks, incoming.stacks, stackTombs, clearedAt);
   const alive = new Set(stacks.map((stack) => stack.id));
-  const cards = mergeRows(existing.cards, incoming.cards, cardTombs, clearedAt).filter((card) =>
+  const cards = mergeRows(existing.cards, incoming.cards, cardTombs, clearedAt, (older,newer)=> {
+    const srs=mergeAdaptiveSchedules(older.srs,newer.srs);
+    return {...newer,...(srs?{srs}:{})};
+  }).filter((card) =>
     alive.has(card.stackId),
   );
   return {
@@ -238,7 +249,9 @@ export const pullFlyState = createServerFn({ method: "GET" })
       select payload from fly_state where user_id = ${context.userId}
     `;
     if (!rows.length) return null;
-    return readStoredPayload(rows[0].payload);
+    const payload = readStoredPayload(rows[0].payload);
+    if (!payload) throw Error("Stored study data requires recovery; it has not been modified");
+    return payload;
   });
 
 export const pushFlyState = createServerFn({ method: "POST" })
@@ -255,7 +268,9 @@ export const pushFlyState = createServerFn({ method: "POST" })
       const stored = await sql<{ payload: unknown; version: string }>`
         select payload, updated_at::text as version from fly_state where user_id = ${context.userId}
       `;
-      const merged = cleanFlyPayload(mergeFlyPayload(readStoredPayload(stored[0]?.payload), clean));
+      const previous = readStoredPayload(stored[0]?.payload);
+      if (stored.length && !previous) return { ok: false as const, error: "stored study data requires recovery; nothing overwritten" };
+      const merged = cleanFlyPayload(mergeFlyPayload(previous, clean));
       if (!merged) return { ok: false as const, error: "invalid" };
       const updatedAt = new Date().toISOString();
       merged.updatedAt = updatedAt;

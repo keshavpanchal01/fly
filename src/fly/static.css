@@ -457,3 +457,9 @@ html, body { height: 100%; margin: 0; }
 #toast > div, #toast-text { white-space: normal; overflow-wrap: anywhere; }
 .revise-face p { white-space: pre-wrap; overflow-wrap: anywhere; } .hub-tab { min-height: 44px; }
 @media (prefers-reduced-motion: reduce) { .animate-fly-away, .animate-float-gentle, .animate-glide-in { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; } }
+
+/* FSRS rating panel */
+#main-view .review-grade:disabled { cursor: default; }
+#main-view .revise-grades { min-width: 0; }
+@media (max-width: 639px) and (orientation: portrait) { #main-view .revise-card { height: clamp(12rem, 38dvh, 20rem); } }
+@media (orientation: landscape) and (max-height: 32rem) { #main-view .revise-grades { grid-template-columns:repeat(2,minmax(0,1fr)); } #main-view .review-grade { min-height:44px; } }
