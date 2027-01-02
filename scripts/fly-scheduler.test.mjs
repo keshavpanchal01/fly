@@ -65,3 +65,56 @@ test('personal forecast uses the official model and excludes unrated or learning
  assert.equal(forecast.due,first.card.due);assert.ok(forecast.predicted>0&&forecast.predicted<1);
  assert.equal(forecast.points[0][1],1);assert.ok(forecast.points.at(-1)[1]<forecast.points[0][1]);
 });
+
+test('coverage includes every available ungraded card and early card exactly once, no mutation',()=>{
+  const localNow=new Date(2027,0,2,12),yesterday=new Date(2027,0,1,12);
+  const cards=Array.from({length:100},(_,i)=>({id:'c'+i,stackId:'s'+(i%4),srs:a.newSchedule(localNow)}));
+  const early={id:'future',stackId:'s4',srs:a.rate({srs:a.newSchedule(yesterday)},4,yesterday)};
+  const seen={id:'seen',stackId:'s4',srs:a.rate({srs:a.newSchedule(localNow)},3,localNow)};
+  const damaged={id:'damaged',srs:{model:'fsrs-6',card:{},reviews:[]}};
+  const all=[...cards,early,seen,damaged,cards[0]],before=clone(all);
+  const full=a.reviewPlan(all,localNow,.9,'coverage');
+  assert.equal(full.total,103);assert.equal(full.invalid,1);assert.equal(full.today,1);
+  assert.equal(full.coverageRemaining,101);assert.equal(full.queue.length,101);
+  assert.equal(new Set(full.queue.map(x=>x.id)).size,101);
+  assert.ok(full.queue.some(x=>x.id==='future'));assert.ok(!full.queue.some(x=>x.id==='seen'));
+  assert.deepEqual(clone(all),before);
+});
+test('due ordering prevents repeat monopolization, prioritizes weak and unseen within the due day',()=>{
+  const localNow=new Date(2027,0,2,12),earlier=new Date(localNow.getTime()-600000);
+  const repeat={id:'repeat',srs:a.rate({srs:a.newSchedule(earlier)},1,earlier)};
+  const untouched={id:'new',srs:a.newSchedule(localNow)};
+  const old=new Date(2026,11,24,12);
+  const normal={id:'normal',srs:a.rate({srs:a.newSchedule(old)},4,old)};
+  const weak={id:'weak',srs:a.rate({...normal,id:'weak'},1,new Date(2027,0,1,23))};
+  const older={id:'older',srs:a.newSchedule(new Date(2026,11,1,12))};
+  const due=a.reviewPlan([repeat,normal,weak,untouched,older],localNow);
+  const ids=Array.from(due.queue,x=>x.id);
+  assert.equal(ids.length,5);assert.equal(ids[0],'older');assert.equal(ids.at(-1),'repeat');
+  assert.ok(ids.indexOf('weak')<ids.indexOf('normal'),'older failed card before ordinary due card');
+  assert.ok(ids.indexOf('new')<ids.indexOf('repeat'),'untouched before same-day repeat');
+});
+test('first-attempt metrics do not inflate when a failed card is repeatedly retrieved',()=>{
+  const localNow=new Date(2027,0,2,12);
+  const first=a.rate({srs:a.newSchedule(localNow)},1,localNow);
+  const second=a.rate({srs:first},3,new Date(first.card.due));
+  const third=a.rate({srs:second},3,new Date(second.card.due));
+  const later=new Date(third.card.last_review);
+  const failed={id:'failed',srs:third};
+  const easy={id:'easy',srs:a.rate({srs:a.newSchedule(localNow)},4,localNow)};
+  const untouched={id:'untouched',srs:a.newSchedule(localNow)};
+  const s=a.reviewPlan([failed,easy,untouched],later);
+  assert.equal(s.today,2);assert.equal(s.todayCorrect,1);assert.equal(s.weak,1);
+  assert.equal(s.ungraded,1);assert.equal(s.coverageRemaining,1);
+  assert.deepEqual(Array.from(a.reviewPlan([failed,easy,untouched],later,.9,'coverage').queue,x=>x.id),['untouched']);
+});
+test('full coverage resumes after reload and older cards outrank recently reviewed cards next day',()=>{
+  const localNow=new Date(2027,0,2,12),tomorrow=new Date(2027,0,3,12);
+  const old=new Date(2027,0,1,12);
+  const older={id:'older',srs:a.rate({srs:a.newSchedule(old)},4,old)};
+  const newer={id:'newer',srs:a.rate({srs:a.newSchedule(localNow)},4,localNow)};
+  const fresh={id:'fresh',srs:a.newSchedule(localNow)};
+  const cards=clone([newer,older,fresh]);
+  assert.deepEqual(Array.from(a.reviewPlan(cards,localNow,.9,'coverage').queue,c=>c.id),['fresh','older']);
+  assert.deepEqual(Array.from(a.reviewPlan(cards,tomorrow,.9,'coverage').queue,c=>c.id),['fresh','older','newer']);
+});

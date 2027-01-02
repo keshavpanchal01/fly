@@ -15,6 +15,7 @@
             hubTab: 'library', // 'library' | 'progress' | 'curve' | 'settings'
             selectedStackId: null,
             revisingStackId: null,
+            reviseMode: null,
             reviseQueue: [],
             reviseIndex: 0,
             flipped: false,
@@ -82,10 +83,11 @@
             return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
         }
         function isDue(ev) { return ev.status === 'due' || ev.status === 'overdue'; }
-        function usableDueCards(stackId) {
-            const now = new Date();
-            return state.cards.filter(c=>c.stackId===stackId && isDue(evaluateCard(c,now)))
-                .sort((a,b)=>evaluateCard(a,now).due-evaluateCard(b,now).due);
+        function reviewScope(stackId=null) {
+            return stackId?state.cards.filter(c=>c.stackId===stackId):state.cards;
+        }
+        function reviewStats(stackId=null,mode='due',now=new Date()){
+            return FlySchedule.reviewPlan(reviewScope(stackId),now,state.retention,mode);
         }
 
         /* ---------------- Storage ---------------- */
@@ -313,10 +315,8 @@
         /* ---------------- Views: Home, Create, Revise ---------------- */
         function setView(view, stackId = null) {
             state.view = view;
-            if (view === 'revise') {
-                if (stackId) startRevise(stackId);
-                else state.revisingStackId = null;
-            }
+            if (view === 'revise' && stackId) startRevise(stackId);
+            else {state.revisingStackId=null;state.reviseMode=null;}
             renderView();
         }
 
@@ -325,7 +325,7 @@
             if (state.view === 'home') container.innerHTML = homeTemplate();
             else if (state.view === 'create') container.innerHTML = createTemplate();
             else if (state.view === 'revise') {
-                container.innerHTML = state.revisingStackId ? reviseSessionTemplate() : revisePickerTemplate();
+                container.innerHTML = state.reviseMode ? reviseSessionTemplate() : revisePickerTemplate();
             }
             paintIcons();
             mountHomeScene();
@@ -870,6 +870,7 @@
         }
 
         function revisePickerTemplate() {
+            const all=reviewStats();
             const rows = state.stacks.map(stk => {
                 const id = safeId(stk.id);
                 if (!id) return '';
@@ -887,31 +888,54 @@
                     <button type="button" data-action="setView" data-arg="home" class="self-start inline-flex items-center gap-1.5 min-h-[44px] -mt-3 mb-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors">
                         <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> back
                     </button>
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 mb-4">
+                        <button type="button" data-action="startAllDue" class="w-full min-h-[44px] p-4 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold flex items-center justify-between gap-2">
+                            <span>Review all due</span><span>${all.due}</span>
+                        </button>
+                        <button type="button" data-action="startCoverage" class="w-full min-h-[44px] p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold flex items-center justify-between gap-2">
+                            <span>Full coverage</span><span>${all.coverageRemaining} left</span>
+                        </button>
+                    </div>
+                    <p class="text-xs text-slate-600 dark:text-slate-300 mb-4">Full coverage: every available card not yet graded today. Early grades update your schedule.</p>
+                    ${all.invalid?`<p class="text-xs text-red-500 mb-2">${all.invalid} cards have invalid schedules; check your backup.</p>`:''}
                     <h2 class="font-display font-bold text-base lowercase mb-4">select stack</h2>
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">${rows || '<p class="text-xs text-slate-400">no stacks yet</p>'}</div>
                 </div>
             `;
         }
 
-        function startRevise(stackId) {
-            state.revisingStackId = stackId;
-            state.reviseQueue = usableDueCards(stackId);
-            state.reviseIndex = 0;
-            state.flipped = false;
+        function startRevise(stackId=null,mode='due') {
+            state.view='revise';
+            state.revisingStackId=stackId;
+            state.reviseMode=mode;
+            state.reviseQueue=reviewStats(stackId,mode).queue;
+            state.reviseIndex=0;
+            state.flipped=false;
+        }
+
+        function startReviewPass(mode,stackId=null){
+            startRevise(stackId,mode);
+            renderView();
         }
 
         function reviseSessionTemplate() {
             if (state.reviseIndex >= state.reviseQueue.length) {
                 const now = new Date();
-                const pending = state.cards.filter(c=>c.stackId===state.revisingStackId).map(c=>evaluateCard(c,now)).filter(e=>e.due).sort((a,b)=>a.due-b.due)[0];
-                const nextText = pending ? (isDue(pending) ? 'More cards due.' : 'Next review ' + pending.countdown + '.') : 'No scheduled cards.';
-                const due = pending && isDue(pending);
+                const stats=reviewStats(state.revisingStackId,'due',now);
+                const pending=reviewScope(state.revisingStackId).map(c=>evaluateCard(c,now)).filter(e=>e.due).sort((a,b)=>a.due-b.due)[0];
+                const nextText=pending?(isDue(pending)?'More cards due.':'Next review '+pending.countdown+'.'):'No scheduled cards.';
+                const hasDue=stats.due>0;
                 return `
                     <div class="flex-1 flex flex-col justify-center items-center text-center gap-4 animate-glide-in w-full">
                         <div class="w-12 h-12 rounded-full bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center">
                             <i data-lucide="check" class="w-5 h-5"></i>
                         </div>
-                        <p class="font-display font-bold text-base lowercase">session complete</p><p class="text-xs text-slate-500 dark:text-slate-400">${esc(nextText)}</p>${due ? `<button type="button" data-action="setView" data-arg="revise" data-stack="${safeId(state.revisingStackId)}" class="min-h-[44px] px-5 rounded-full bg-slate-100 dark:bg-slate-700 text-xs font-semibold">Review due cards</button>` : ""}
+                        <p class="font-display font-bold text-base lowercase">session complete</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400">${stats.today}/${stats.total} graded today · ${stats.ungraded} ungraded · ${stats.weak} need practice</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400">${stats.total===0?'No cards yet.':stats.coverageRemaining?stats.coverageRemaining+' available cards not graded today.':'All available cards graded today.'} ${esc(nextText)}</p>
+                        ${stats.invalid?`<p class="text-xs text-red-500">${stats.invalid} invalid schedules; check your backup.</p>`:''}
+                        ${hasDue?`<button type="button" data-action="continueDue" class="min-h-[44px] px-5 rounded-full bg-slate-100 dark:bg-slate-700 text-xs font-semibold">Review due cards</button>`:''}
+                        ${stats.coverageRemaining?`<button type="button" data-action="startCoverage" class="min-h-[44px] px-5 rounded-full bg-slate-100 dark:bg-slate-700 text-xs font-semibold">Full coverage</button>`:''}
                         <button type="button" data-action="setView" data-arg="home" class="min-h-[44px] min-w-[120px] px-7 py-3 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">done</button>
                     </div>
                 `;
@@ -930,7 +954,7 @@
                         <button type="button" data-action="setView" data-arg="revise" class="inline-flex items-center justify-center gap-1 min-h-[44px] -my-3 px-1 hover:text-slate-900 dark:hover:text-white">
                             <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> stacks
                         </button>
-                        <span class="flex-shrink-0">${left} left · ${ev.countdown}</span>
+                        <span class="flex-shrink-0">${left} left · ${state.reviseMode==="coverage"?"coverage":ev.countdown}</span>
                     </div>
 
                     <div id="revise-card" role="button" tabindex="0" aria-label="Flashcard: ${esc(card.question)}" aria-pressed="false" data-action="toggleFlip" class="revise-card perspective-1200 w-full h-80 my-auto cursor-pointer animate-glide-in rounded-3xl">
@@ -988,8 +1012,12 @@
                     return;
                 }
             } catch (_) { toast('Storage unavailable. Back up before continuing.','alert-circle'); return; }
-            if (!isDue(evaluateCard(card,now))) {toast('Card is not due yet','alert-circle');state.reviseIndex++;state.flipped=false;renderView();return;}
-            const owner = activeStorageKey, index = state.reviseIndex, stack = state.revisingStackId;
+            const info=FlySchedule.reviewInfo(card,now,state.retention);
+            if(info.invalid || (state.reviseMode==='coverage'?info.reviewedToday:!info.due)){
+                toast(info.invalid?'Schedule unavailable':state.reviseMode==='coverage'?'Already graded today':'Card is not due yet','alert-circle');
+                state.reviseIndex++;state.flipped=false;renderView();return;
+            }
+            const owner = activeStorageKey, index = state.reviseIndex, stack = state.revisingStackId, queue=state.reviseQueue, mode=state.reviseMode;
             let result;
             try {result = FlySchedule.rate(card,grade,now,state.retention);}
             catch (err) {toast('Could not schedule review: ' + err.message,'alert-circle');return;}
@@ -1004,7 +1032,7 @@
             const next = FlySchedule.interval(result.card.due, now);
             setTimeout(() => {
                 actionPending = false;
-                if (owner !== activeStorageKey || state.view !== 'revise' || state.revisingStackId !== stack || state.reviseIndex !== index) return;
+                if (owner !== activeStorageKey || state.view !== 'revise' || state.revisingStackId !== stack || state.reviseQueue!==queue || state.reviseMode!==mode || state.reviseIndex !== index) return;
                 state.reviseIndex += 1;
                 state.flipped = false;
                 toast('Next review in ' + next);
@@ -1242,7 +1270,7 @@
             state.cards = state.cards.filter(c => c.stackId !== stackId); // review history lives on each card
             if (state.selectedStackId === stackId) state.selectedStackId = null;
             if (state.revisingStackId === stackId) {
-                state.revisingStackId = null;
+                state.revisingStackId = null; state.reviseMode = null;
                 state.reviseQueue = [];
                 state.reviseIndex = 0;
                 state.flipped = false;
@@ -1254,29 +1282,32 @@
         }
 
         function hubProgressHTML() {
-            let dueNow = 0, overdue = 0, later = 0, valid = 0, successes = 0, predicted = 0;
-            for (const c of state.cards) {
-                const ev = evaluateCard(c);
-                if (ev.status === 'due') dueNow++;
-                if (ev.status === 'overdue') overdue++;
-                if (ev.laterToday) later++;
-                for (const r of c.srs?.reviews || []) {
-                    if (r.priorState === 2 && typeof r.predictedRecall === 'number') {
-                        valid++; if (r.rating > 1) successes++; predicted += r.predictedRecall;
-                    }
-                }
+            const now=new Date(),s=reviewStats(null,'due',now);
+            let dueNow=0,overdue=0,later=0;
+            for(const c of state.cards){
+                const ev=evaluateCard(c,now);
+                if(ev.status==='due')dueNow++;
+                if(ev.status==='overdue')overdue++;
+                if(ev.laterToday)later++;
             }
             return `
                 <div class="grid grid-cols-2 gap-3 sm:gap-4">
-                    ${[['Due now',dueNow],['Overdue',overdue],['Later today',later],['Review target',Math.round(state.retention*100)+'%']].map(([label,count])=>`
+                    ${[['Due now',dueNow],['Overdue',overdue],['Later today',later],['Review target',Math.round(state.retention*100)+'%'],['Ungraded',s.ungraded],['Need practice',s.weak]].map(([label,count])=>`
                         <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
                             <p class="font-display font-bold text-3xl">${count}</p>
                             <p class="text-xs text-slate-500 mt-1">${label}</p>
                         </div>`).join('')}
+                    <div class="col-span-2 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80 space-y-2">
+                        <p class="text-sm font-semibold">Deck coverage</p>
+                        <p class="text-xs text-slate-600 dark:text-slate-300">${s.valid-s.ungraded}/${s.total} graded at least once · ${s.today}/${s.total} graded today</p>
+                        <p class="text-xs text-slate-600 dark:text-slate-300">${s.today?s.todayCorrect+'/'+s.today+' correct on first attempt today':'No graded attempts today.'}</p>
+                        ${s.invalid?`<p class="text-xs text-red-500">${s.invalid} invalid schedules; not counted as graded.</p>`:''}
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Need practice: latest or first-today Again/Hard, or unfinished learning. Cards counted once.</p>
+                    </div>
                     <div class="col-span-2 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
-                        <p class="text-sm font-semibold">Recall accuracy</p>
-                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">${valid ? Math.round(successes*100/valid)+'% actual · '+Math.round(predicted*100/valid)+'% predicted · '+valid+' review attempts' : 'No graded long-term reviews yet.'}</p>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Long-term graded reviews only. Target = recall probability.</p>
+                        <p class="text-sm font-semibold">Latest spaced recall</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">${s.spacedCount?s.spacedCorrect+'/'+s.spacedCount+' correct · '+Math.round(s.spacedPredicted*100/s.spacedCount)+'% predicted · '+s.spacedCount+'/'+s.total+' tested':'No graded long-term reviews yet.'}</p>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Latest spaced attempt per card only. Coverage is not mastery.</p>
                     </div>
                 </div>
             `;
@@ -1526,7 +1557,7 @@
             state.dirty = true;
             state.pendingSeed = false;
             state.selectedStackId = null;
-            state.revisingStackId = null;
+            state.revisingStackId = null; state.reviseMode = null;
             state.reviseQueue = [];
             state.reviseIndex = 0;
             state.flipped = false;
@@ -1801,7 +1832,7 @@
         }
 
         function refreshVisible() {
-            if (state.view === 'revise' && !state.revisingStackId) renderView();
+            if (state.view === 'revise' && !state.reviseMode) renderView();
             const summary = document.getElementById('home-summary');
             if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c => isDue(evaluateCard(c))).length + ' cards to review · ' + state.stacks.length + ' stacks';
             const hub = document.getElementById('hub-overlay');
@@ -1969,7 +2000,7 @@
             mutationVersion++;
             state.syncing = false;
             if (!document.getElementById('dialog-overlay').classList.contains('hidden')) closeDialog();
-            state.selectedStackId = null; state.revisingStackId = null;
+            state.selectedStackId = null; state.revisingStackId = null; state.reviseMode = null;
             state.reviseQueue = []; state.reviseIndex = 0; state.flipped = false;
             loadData();
             if (state.pendingSeed && (window.flyAuth?.localOnly || !userId)) seedSampleData();
@@ -2188,6 +2219,7 @@
                 setView: (v, stk) => { if (['home','create','revise'].includes(v)) setView(v, safeId(stk) || null); },
                 selectStack: (v) => { state.selectedStackId = safeId(v) || null; renderHubBody(); resetHubScroll(); },
                 openSaveStackDialog, createStackAndSave, saveCardToStack: (v) => saveCardToStack(safeId(v)),
+                startAllDue:()=>startReviewPass('due'), startCoverage:()=>startReviewPass('coverage'), continueDue:()=>startReviewPass('due',state.revisingStackId),
                 toggleFlip, rateReview, openEditDialog: (v) => openEditDialog(safeId(v)),
                 saveEdit: (v) => saveEdit(safeId(v)), deleteCard: (v) => deleteCard(safeId(v)),
                 confirmDeleteCard: (v) => confirmDeleteCard(safeId(v)),
@@ -2229,7 +2261,7 @@
                 if (document.hidden || actionPending || document.activeElement?.matches('input,textarea,select')) return;
                 const summary = document.getElementById('home-summary');
                 if (summary) summary.textContent = (isPristineSeed() ? 'Sample · ' : '') + state.cards.filter(c=>isDue(evaluateCard(c))).length + ' cards to review · ' + state.stacks.length + ' stacks';
-                if (state.view === 'revise' && (!state.revisingStackId || state.reviseIndex>=state.reviseQueue.length) && !document.activeElement?.matches('button')) renderView();
+                if (state.view === 'revise' && (!state.reviseMode || state.reviseIndex>=state.reviseQueue.length) && !document.activeElement?.matches('button')) renderView();
                 const hub = document.getElementById('hub-overlay');
                 if (hub && !hub.classList.contains('hidden') && state.hubTab==='progress') renderHubBody();
             },30000);

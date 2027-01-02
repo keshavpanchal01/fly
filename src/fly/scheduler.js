@@ -128,5 +128,60 @@
     if(ms<dayMs)return Math.max(1,Math.round(ms/3600000))+'h';
     return Math.max(1,Math.round(ms/dayMs))+'d';
   }
-  root.FlySchedule={modelVersion:'FSRS-6',target,date,validSrs,newSchedule,legacyDue,due,recall,preview,rate,merge,forecast,curveProbability,interval};
+
+  const dayKey=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
+  // Distinct-card coverage is derived from genuine timestamped review events.
+  // Legacy milestones are retained, but never treated as evidence of graded recall.
+  function reviewInfo(card,now=new Date(),retention=0.9){
+    try{
+      const s=model(card,now),dueAt=date(s.card.due),today=dayKey(now);
+      const reviews=s.reviews.map(r=>({r,at:date(r.at)})).sort((a,b)=>a.at-b.at);
+      const last=reviews[reviews.length-1],lastAt=last?.at??null;
+      if((lastAt&&lastAt>now)||(s.card.last_review&&date(s.card.last_review)>now))throw Error('Review time in future');
+      const todayReviews=reviews.filter(x=>dayKey(x.at)===today);
+      const firstToday=todayReviews[0]?.r??null;
+      const lastSpaced=reviews.findLast(x=>x.r.priorState===2&&typeof x.r.predictedRecall==='number')?.r??null;
+      const probability=recall(card,now,retention);
+      const weak=!!last&&(s.card.state===1||s.card.state===3||last.r.rating<=2||!!firstToday&&firstToday.rating<=2);
+      return {card,dueAt,due:dueAt<=now,ungraded:!last,reviewedToday:todayReviews.length>0,
+        firstToday,lastSpaced,lastAt,weak,probability,invalid:false};
+    }catch(_){return {card,invalid:true,due:false,ungraded:true,reviewedToday:false,weak:false,firstToday:null,lastSpaced:null};}
+  }
+
+  // FSRS determines *when* a card is due. This policy determines *which* due card
+  // is shown next. One unique card per pass; same-day repeats follow new first
+  // attempts. Older due days win before weak/low-recall tie-breaks to prevent
+  // starvation. A full coverage check is optional, oldest first, once per day.
+  function reviewPlan(cards,now=new Date(),retention=0.9,mode='due'){
+    const unique=new Map(cards.map(c=>[c.id,c]));
+    const rows=[...unique.values()].map(c=>reviewInfo(c,now,retention));
+    const valid=rows.filter(x=>!x.invalid);
+    const remaining=valid.filter(x=>mode==='coverage'?!x.reviewedToday:x.due);
+    const cmp=(a,b)=>{
+      if(a.reviewedToday!==b.reviewedToday)return Number(a.reviewedToday)-Number(b.reviewedToday);
+      if(mode==='coverage'){
+        if(a.ungraded!==b.ungraded)return Number(b.ungraded)-Number(a.ungraded);
+        const byAge=(a.lastAt?dayKey(a.lastAt):0)-(b.lastAt?dayKey(b.lastAt):0);
+        if(byAge)return byAge;
+      }else{
+        const byDueDay=dayKey(a.dueAt)-dayKey(b.dueAt);
+        if(byDueDay)return byDueDay;
+        if(a.ungraded!==b.ungraded)return Number(b.ungraded)-Number(a.ungraded);
+      }
+      if(a.weak!==b.weak)return Number(b.weak)-Number(a.weak);
+      const byRisk=(a.probability??0)-(b.probability??0);
+      if(byRisk)return byRisk;
+      return a.dueAt-b.dueAt||String(a.card.id).localeCompare(String(b.card.id));
+    };
+    remaining.sort(cmp);
+    const spaced=valid.filter(x=>x.lastSpaced),firsts=valid.filter(x=>x.firstToday);
+    return {queue:remaining.map(x=>x.card),total:rows.length,valid:valid.length,invalid:rows.length-valid.length,
+      ungraded:valid.filter(x=>x.ungraded).length,weak:valid.filter(x=>x.weak).length,
+      due:valid.filter(x=>x.due).length,today:firsts.length,coverageRemaining:valid.length-firsts.length,
+      todayCorrect:firsts.filter(x=>x.firstToday.rating>1).length,
+      spacedCount:spaced.length,spacedCorrect:spaced.filter(x=>x.lastSpaced.rating>1).length,
+      spacedPredicted:spaced.reduce((n,x)=>n+x.lastSpaced.predictedRecall,0)};
+  }
+
+  root.FlySchedule={modelVersion:'FSRS-6',target,date,validSrs,newSchedule,legacyDue,due,recall,preview,rate,merge,forecast,curveProbability,interval,reviewInfo,reviewPlan};
 })(globalThis);

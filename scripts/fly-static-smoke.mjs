@@ -211,6 +211,57 @@ try {
  await tp.reload();await tp.getByRole('button',{name:'CREATE',exact:true}).waitFor();
  assert.equal(await tp.evaluate(()=>state.retention),0.95);assert.deepEqual(await tp.evaluate(()=>state.cards.find(c=>c.question==='Adaptive timing').srs),timedCard.srs);
  await timed.close();console.log('PASS new card, 10-minute relearning, maturation, personal forecast, 95% persistence');
+
+ const coverageCtx=await browser.newContext({viewport:{width:390,height:844},reducedMotion:'reduce'});
+ const cp=await coverageCtx.newPage();cp.on('pageerror',e=>errors.push(e.message));
+ const ct=new Date('2027-01-02T06:00:00Z');
+ await cp.clock.setFixedTime(ct);await cp.goto(base);await cp.getByRole('button',{name:'CREATE',exact:true}).waitFor();
+ await cp.evaluate(()=>{
+   const t=new Date(),yesterday=new Date(t.getTime()-86400000);
+   state.stacks=[{id:'coverage_s1',name:'coverage one',createdAt:t.toISOString()},{id:'coverage_s2',name:'coverage two',createdAt:t.toISOString()}];
+   state.cards=Array.from({length:5},(_,i)=>({
+      id:'coverage_'+i,stackId:state.stacks[i%2].id,question:'Coverage '+i,answer:'Answer '+i,
+      creationDate:t.toISOString(),completedMilestones:[],history:[],
+      srs:i===4?FlySchedule.rate({srs:FlySchedule.newSchedule(yesterday)},4,yesterday):FlySchedule.newSchedule(t)
+   }));
+   markTouched();saveData();setView('home');
+ });
+ await cp.getByRole('button',{name:'REVISE',exact:true}).click();
+ await cp.getByRole('button',{name:/Review all due 4/}).click();
+ const firstId=await cp.evaluate(()=>state.reviseQueue[0].id);
+ await cp.locator('#revise-card').click();await cp.locator('[data-action=rateReview][data-arg="1"]').click();
+ await cp.waitForFunction(()=>state.reviseIndex===1);
+ await cp.getByRole('button',{name:'stacks',exact:true}).click();
+ await cp.clock.setFixedTime(new Date(ct.getTime()+600000));
+ await cp.getByRole('button',{name:/Review all due 4/}).click();
+ const plan=await cp.evaluate(()=>state.reviseQueue.map(c=>c.id));
+ assert.equal(plan.length,4);assert.equal(plan.at(-1),firstId);assert.equal(new Set(plan).size,4);
+ for(let i=0;i<plan.length;i++){
+   assert.equal(await cp.evaluate(()=>state.reviseQueue[state.reviseIndex].id),plan[i]);
+   await cp.locator('#revise-card').click();
+   await cp.locator('[data-action=rateReview][data-arg="'+(i===plan.length-1?'3':'4')+'"]').click();
+   await cp.waitForFunction(n=>state.reviseIndex===n,i+1);
+ }
+ await cp.getByText('session complete',{exact:true}).waitFor();
+ assert.ok(await cp.getByText(/4\/5 graded today/).isVisible());
+ await cp.reload();await cp.getByRole('button',{name:'REVISE',exact:true}).click();
+ await cp.getByRole('button',{name:/Full coverage 1 left/}).click();
+ assert.equal(await cp.evaluate(()=>state.reviseQueue[0].id),'coverage_4');
+ await cp.locator('#revise-card').click();
+ const futureBefore=await cp.evaluate(()=>state.cards.find(c=>c.id==='coverage_4').srs.card.due);
+ await cp.locator('[data-action=rateReview][data-arg="3"]').click();
+ await cp.getByText('session complete',{exact:true}).waitFor();
+ assert.ok(await cp.getByText(/5\/5 graded today/).isVisible());
+ const result=await cp.evaluate(()=>({stats:reviewStats(),stored:JSON.parse(localStorage.getItem('memocurve_data_v1')).cards.find(c=>c.id==='coverage_4').srs}));
+ assert.equal(result.stats.today,5);assert.equal(result.stats.todayCorrect,4);assert.equal(result.stats.weak,1);
+ assert.equal(result.stats.coverageRemaining,0);assert.equal(result.stored.reviews.length,2);assert.notEqual(result.stored.card.due,futureBefore);
+ await cp.getByRole('button',{name:'Settings',exact:true}).click();await cp.getByRole('tab',{name:'progress',exact:true}).click();
+ await cp.getByText('4/5 correct on first attempt today',{exact:true}).waitFor();
+ await cp.getByText('5/5 graded at least once · 5/5 graded today',{exact:true}).waitFor();
+ await cp.screenshot({path:'screenshots/coverage-progress-390.png'});
+ assert.equal(await cp.locator('#hub-body').evaluate(el=>el.scrollWidth>el.clientWidth),false);
+ await coverageCtx.close();console.log('PASS global due pass, weak card retry after untouched cards, future-card coverage, persistent coverage, honest first-attempt metrics');
+
  const pctx=await browser.newContext();
  await pctx.addInitScript(()=>{localStorage.setItem('memocurve_owner_v1','legacy-user');localStorage.setItem('memocurve_data_v1',JSON.stringify({stacks:[{id:'private',name:'Legacy private',createdAt:'2026-12-01'}],cards:[],userTouched:true}));});
  const q=await pctx.newPage();await q.goto(base);await q.getByRole('button',{name:'CREATE',exact:true}).waitFor();
