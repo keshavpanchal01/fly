@@ -43,8 +43,26 @@ try {
    await p.locator('#card-q').fill('Draft '+w);
    await p.locator('#card-a').fill('Answer');
    await p.getByRole('button',{name:'Settings',exact:true}).click();
+
+   if(w===390){
+     await p.getByRole('tab',{name:'progress',exact:true}).click();
+     await p.getByText('Coverage',{exact:true}).waitFor();
+     assert.equal(await p.getByText('No recall grades today.',{exact:true}).count(),0);
+     assert.equal(await p.getByText('Latest spaced recall',{exact:true}).count(),0);
+     assert.equal(await p.getByText('No graded long-term reviews yet.',{exact:true}).count(),0);
+     assert.equal(await p.locator('#hub-body').getByText(/Need practice: Again/).count(),0);
+     await p.getByRole('tab',{name:'account',exact:true}).click();
+     await p.getByRole('button',{name:'sign in with Google',exact:true}).waitFor();
+     assert.equal(await p.getByText('Separate browser profile; no cloud sync.',{exact:true}).count(),0);
+     assert.ok((await p.locator('#fly-username').getAttribute('title')).includes('no cloud sync'));
+     await p.getByRole('tab',{name:'settings',exact:true}).click();
+     assert.equal(await p.getByText('Future reviews only; due dates unchanged.',{exact:true}).count(),0);
+     assert.ok((await p.locator('#fly-retention').getAttribute('title')).includes('due dates unchanged'));
+   }
+
    await p.getByRole('tab',{name:'curve',exact:true}).click();
    await p.locator('#curve-canvas').waitFor();
+   if(w===390){assert.equal(await p.getByText('Available after learning steps.',{exact:true}).count(),0);assert.equal(await p.getByText('Simulation only; your schedule is unchanged.',{exact:true}).count(),0);assert.ok((await p.locator('#curve-target').getAttribute('title')).includes('actual review dates'));}
    await p.waitForFunction(()=>document.getElementById('curve-status').textContent.includes('Day 30'));
    assert.equal(await p.locator('#curve-play').innerText(),'Play');
    assert.equal(await p.locator('#curve-timeline').inputValue(),'1000');
@@ -257,7 +275,9 @@ try {
  assert.equal(result.stats.coverageRemaining,0);assert.equal(result.stored.reviews.length,2);assert.notEqual(result.stored.card.due,futureBefore);
  await cp.getByRole('button',{name:'Settings',exact:true}).click();await cp.getByRole('tab',{name:'progress',exact:true}).click();
  await cp.getByText('4/5 correct on first recall today',{exact:true}).waitFor();
- await cp.getByText('5/5 graded · 5/5 today',{exact:true}).waitFor();
+ await cp.getByText('5/5 overall · 5/5 today',{exact:true}).waitFor();
+ await cp.getByText('Latest spaced recall',{exact:true}).waitFor();
+ await cp.getByText(/1\/1 correct.*1\/5 tested/).waitFor();
  await cp.screenshot({path:'screenshots/coverage-progress-390.png'});
  assert.equal(await cp.locator('#hub-body').evaluate(el=>el.scrollWidth>el.clientWidth),false);
  await coverageCtx.close();console.log('PASS global due pass, weak card retry after untouched cards, future-card coverage, persistent coverage, honest first-attempt metrics');

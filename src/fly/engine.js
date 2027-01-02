@@ -1312,27 +1312,26 @@
                     ${[['Due now',dueNow],['Overdue',overdue],['Later today',later],['Review target',Math.round(state.retention*100)+'%'],['Ungraded',s.ungraded],['Need practice',s.weak]].map(([label,count])=>`
                         <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
                             <p class="font-display font-bold text-3xl">${count}</p>
-                            <p class="text-xs text-slate-500 mt-1">${label}</p>
+                            <p class="text-xs text-slate-500 mt-1" ${label==='Need practice'?'title="Again/Hard (latest or first today), or learning."':''}>${label}</p>
                         </div>`).join('')}
                     <div class="col-span-2 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80 space-y-2">
-                        <p class="text-sm font-semibold">Deck coverage</p>
-                        <p class="text-xs text-slate-600 dark:text-slate-300">${s.valid-s.ungraded}/${s.total} graded · ${s.today}/${s.total} today</p>
-                        <p class="text-xs text-slate-600 dark:text-slate-300">${s.today?s.todayCorrect+'/'+s.today+' correct on first recall today':'No recall grades today.'}</p>
+                        <p class="text-sm font-semibold">Coverage</p>
+                        <p class="text-xs text-slate-600 dark:text-slate-300">${s.valid-s.ungraded}/${s.total} overall · ${s.today}/${s.total} today</p>
+                        ${s.today?`<p class="text-xs text-slate-600 dark:text-slate-300">${s.todayCorrect}/${s.today} correct on first recall today</p>`:''}
                         ${s.invalid?`<p class="text-xs text-red-500">${s.invalid} invalid schedules; not counted as graded.</p>`:''}
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Need practice: Again/Hard (latest or first today), or learning.</p>
                     </div>
+                    ${s.spacedCount?`
                     <div class="col-span-2 bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80">
-                        <p class="text-sm font-semibold">Latest spaced recall</p>
-                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">${s.spacedCount?s.spacedCorrect+'/'+s.spacedCount+' correct · '+Math.round(s.spacedPredicted*100/s.spacedCount)+'% predicted · '+s.spacedCount+'/'+s.total+' tested':'No graded long-term reviews yet.'}</p>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">One spaced attempt per card. Coverage ≠ mastery.</p>
-                    </div>
+                        <p class="text-sm font-semibold" title="Latest spaced attempt per card">Latest spaced recall</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">${s.spacedCorrect}/${s.spacedCount} correct · ${Math.round(s.spacedPredicted*100/s.spacedCount)}% predicted · ${s.spacedCount}/${s.total} tested</p>
+                    </div>`:''}
                 </div>
             `;
         }
 
         function personalForecastHTML() {
             const eligible=state.cards.filter(c=>c.srs?.card?.state===2 && window.FlySchedule?.validSrs(c.srs));
-            if(!eligible.length)return `<div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80"><p class="text-sm font-semibold">Personal recall forecast</p><p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Available after learning steps.</p></div>`;
+            if(!eligible.length)return '';
             const card=eligible.find(c=>c.id===state.forecastCardId)||eligible[0];
             state.forecastCardId=card.id;
             let f=null;try{f=FlySchedule.forecast(card,new Date(),state.retention);}catch(_){}
@@ -1359,7 +1358,7 @@
                         <path d="M${nowX} 13 V118" stroke="#64748B" stroke-width="1.5" fill="none"/>
                         <g font-size="9" fill="currentColor" opacity=".7"><text x="34" y="134">Day 0</text><text x="304" y="134" text-anchor="end">Day ${Number(f.horizon.toFixed(1))}</text></g>
                     </svg>
-                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Vertical: solid = now, dashed = due. Dotted: ${Math.round(state.retention*100)}% target. Due uses last review settings. Estimates only.</p>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Vertical: solid = now, dashed = due. Dotted: ${Math.round(state.retention*100)}% target. Estimates only.</p>
                 </section>`;
         }
 
@@ -1375,7 +1374,7 @@
                         </div>
                         <div class="grid grid-cols-2 gap-2 text-xs">
                             <label for="curve-target" class="font-medium">Recall target
-                                <select id="curve-target" class="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 mt-1">
+                                <select id="curve-target" title="Simulation only; actual review dates stay unchanged." aria-description="Simulation only; actual review dates stay unchanged." class="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 mt-1">
                                     <option value="0.9" ${target===0.9?'selected':''}>90%</option>
                                     <option value="0.95" ${target===0.95?'selected':''}>95%</option>
                                 </select>
@@ -1386,7 +1385,6 @@
                                 </select>
                             </label>
                         </div>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Simulation only; your schedule is unchanged.</p>
                             <div class="flex flex-wrap items-center gap-2">
                                 <button id="curve-play" type="button" aria-label="Play animation" data-action="toggleCurvePlayback" class="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-white dark:text-slate-900">Play</button>
                                 <button type="button" data-action="restartCurve" class="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 text-xs font-medium text-slate-700 dark:text-slate-200">Restart</button>
@@ -1405,14 +1403,14 @@
                             <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-2"><strong id="curve-no-review-value" class="block text-xl text-slate-900 dark:text-white">—</strong>Without reviews</div>
                         </div>
                         <div class="flex items-center justify-between gap-2">
-                            <p class="text-xs font-medium text-slate-600 dark:text-slate-300">Estimated recall probability</p>
+                            <p class="text-xs font-medium text-slate-600 dark:text-slate-300">Estimated recall</p>
                             <output id="curve-status" aria-live="off" for="curve-timeline" class="text-xs text-slate-600 dark:text-slate-300"></output>
                         </div>
                         <div class="w-full" style="height:clamp(175px,24dvh,220px)">
                             <canvas id="curve-canvas" role="img" aria-label="FSRS-6 predicted recall probability over elapsed days, comparing successful scheduled reviews with no review. A dotted horizontal line shows the selected recall target. Dots mark completed simulated reviews." class="w-full h-full block"></canvas>
                         </div>
                         <div class="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
-                            <label for="curve-timeline" class="text-xs font-medium">Explore timeline</label>
+                            <label for="curve-timeline" class="text-xs font-medium">Timeline</label>
                             <input id="curve-timeline" type="range" min="0" max="1000" step="1" value="1000" aria-label="Explore review timeline" class="w-full min-h-[44px]" style="accent-color:#0d9488">
                             <p id="curve-review-days" class="text-xs text-slate-600 dark:text-slate-300"></p>
                         </div>
@@ -1440,9 +1438,8 @@
                 return `
                     <div class="space-y-3">
                         <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] shadow-sm space-y-3">
-                            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">${auth.localOnly ? "Separate browser profile; no cloud sync." : "Sign in to sync across devices."}</p>
-                            <label for="fly-username" class="block text-sm font-medium">Username</label>
-                            <input id="fly-username" type="text" maxlength="20" autocomplete="username" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
+                            <label for="fly-username" class="block text-sm font-medium">Username${auth.localOnly?" · local only":""}</label>
+                            <input id="fly-username" type="text" maxlength="20" autocomplete="username" ${auth.localOnly?'title="Study data stays in this browser; no cloud sync." aria-description="Study data stays in this browser; no cloud sync."':''} class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
                             <p class="fly-username-error text-xs text-red-500 min-h-[1rem]"></p>
                         </div>
                         <button type="button" data-action="flySignInGoogle" class="fly-sheen w-full min-h-[44px] py-3.5 rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 dark:from-white dark:to-slate-200 text-white dark:text-slate-950 font-display font-bold text-xs tracking-[0.14em]">sign in with Google</button>
@@ -1453,8 +1450,8 @@
                 return `
                     <div class="space-y-3">
                         <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] shadow-sm space-y-3">
-                            <label for="fly-username" class="block text-sm font-medium">Username</label>
-                            <input id="fly-username" type="text" maxlength="20" autocomplete="username" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
+                            <label for="fly-username" class="block text-sm font-medium">Username${auth.localOnly?" · local only":""}</label>
+                            <input id="fly-username" type="text" maxlength="20" autocomplete="username" ${auth.localOnly?'title="Study data stays in this browser; no cloud sync." aria-description="Study data stays in this browser; no cloud sync."':''} class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none">
                             <p class="fly-username-error text-xs text-red-500 min-h-[1rem]"></p>
                             <button type="button" data-action="flySubmitUsername" class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold lowercase tracking-wider">continue</button>
                         </div>
@@ -1470,7 +1467,7 @@
                         <p class="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">signed in</p>
                         <p class="font-display font-semibold text-sm">${esc(name)}</p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 break-all">${esc(email)}</p>
-                        <p class="text-xs text-slate-500 dark:text-slate-400 pt-2 leading-relaxed">${auth.localOnly ? "Browser-only, not Google. Back up in Settings." : state.dirty ? "Sync pending." : "Syncs when connected."}</p>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 pt-2 leading-relaxed">${auth.localOnly ? "Local data · Back up in Settings." : state.dirty ? "Sync pending." : "Syncs when connected."}</p>
                     </div>
                     <button type="button" data-action="flySignOut" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.07] text-xs font-semibold lowercase">sign out</button>
                 </div>
@@ -1488,11 +1485,10 @@
 
                     <div class="bg-white/90 dark:bg-white/[0.04] rounded-2xl p-4 border border-slate-200/80 dark:border-white/[0.07] space-y-2">
                         <label for="fly-retention" class="text-sm font-medium">Recall target</label>
-                        <select id="fly-retention" class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs">
+                        <select id="fly-retention" title="Future reviews only; existing due dates unchanged." aria-description="Future reviews only; existing due dates unchanged." class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs">
                             <option value="0.9" ${state.retention===0.9?'selected':''}>90% · Recommended</option>
                             <option value="0.95" ${state.retention===0.95?'selected':''}>95% · Higher workload</option>
                         </select>
-                        <p class="text-xs text-slate-500 dark:text-slate-400">Future reviews only; due dates unchanged.</p>
                     </div>
                     <button type="button" data-action="downloadBackup" class="w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold">Download study backup</button>
                     <label class="block text-center w-full min-h-[44px] py-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] text-xs font-semibold cursor-pointer">Import study backup<input id="fly-import-backup" type="file" accept=".json,application/json" class="sr-only"></label>
