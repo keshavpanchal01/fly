@@ -106,15 +106,18 @@
     if(!validSrs(out))throw Error('Invalid merged schedule');
     return out;
   }
+  // Continuous interpolation for visualization only, using the actual scheduler's model.
+  function curveProbability(stability,elapsedDays,retention=0.9){
+    return Math.max(0,Math.min(1,scheduler(retention).forgetting_curve(Math.max(0,elapsedDays),stability)));
+  }
   function forecast(card,now=new Date(),retention=0.9){
     const s=model(card,now);
     if(s.card.state!==2||!s.card.last_review)return null;
     const elapsed=Math.max(0,(now.getTime()-date(s.card.last_review).getTime())/dayMs);
     const dueDays=Math.max(0,(date(s.card.due).getTime()-date(s.card.last_review).getTime())/dayMs);
     const horizon=Math.max(1,elapsed+1,dueDays*1.2);
-    const engine=scheduler(retention);
     const points=Array.from({length:61},(_,i)=>{
-      const x=i/60;return [x,Math.max(0,Math.min(1,engine.forgetting_curve(x*horizon,s.card.stability)))];
+      const x=i/60;return [x,curveProbability(s.card.stability,x*horizon,retention)];
     });
     return {points,elapsed,dueDays,horizon,predicted:recall(card,now,retention),due:s.card.due};
   }
@@ -125,5 +128,5 @@
     if(ms<dayMs)return Math.max(1,Math.round(ms/3600000))+'h';
     return Math.max(1,Math.round(ms/dayMs))+'d';
   }
-  root.FlySchedule={modelVersion:'FSRS-6',target,date,validSrs,newSchedule,legacyDue,due,recall,preview,rate,merge,forecast,interval};
+  root.FlySchedule={modelVersion:'FSRS-6',target,date,validSrs,newSchedule,legacyDue,due,recall,preview,rate,merge,forecast,curveProbability,interval};
 })(globalThis);

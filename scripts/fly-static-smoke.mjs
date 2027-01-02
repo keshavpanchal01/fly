@@ -52,7 +52,42 @@ try {
    if(w===320||w===390||w===1440){await p.screenshot({path:'screenshots/curve-'+w+'.png'});}
    await p.locator('#curve-timeline').fill('400');
    assert.equal(await p.locator('#curve-timeline').inputValue(),'400');
-   assert.match(await p.locator('#curve-status').innerText(),/Day 3 · 2 reviews/);
+   assert.match(await p.locator('#curve-status').innerText(),/Day 12/);
+
+   assert.equal(await p.locator('#curve-review-value').innerText(),Math.round(await p.evaluate(()=>curvePlayer.simulation.withReview(12)*100))+'%');
+   assert.equal(await p.locator('#curve-no-review-value').innerText(),Math.round(await p.evaluate(()=>curvePlayer.simulation.noReview(12)*100))+'%');
+   if(w===390){
+     const before=await p.evaluate(()=>JSON.stringify({retention:state.retention,cards:state.cards,stored:localStorage.getItem('memocurve_data_v1')}));
+     const model=await p.evaluate(()=>{
+       const base=buildCurveSimulation(.9,365),high=buildCurveSimulation(.95,365);
+       let c={srs:FlySchedule.newSchedule(new Date('2027-01-01T00:00:00Z'))};
+       while(c.srs.card.state!==2)c.srs=FlySchedule.rate(c,3,new Date(c.srs.card.due),.9);
+       const zero=Date.parse(c.srs.card.last_review);
+       const expected=[];
+       while(Date.parse(c.srs.card.due)-zero<=365*86400000){
+         const d=new Date(c.srs.card.due);expected.push((d.getTime()-zero)/86400000);
+         c.srs=FlySchedule.rate(c,3,d,.9);
+       }
+       return {actual:base.segments.slice(1).map(x=>x.day),expected,
+         start:base.noReview(0),atStability:base.noReview(base.segments[0].stability),
+         noReview:base.noReview(30),withReview:base.withReview(30),
+         highCount:high.segments.length,baseCount:base.segments.length,
+         jumps:base.segments.slice(1).every(s=>base.withReview(s.day)===1)};
+     });
+     assert.deepEqual(model.actual,model.expected,'simulated due days match actual scheduler');
+     assert.equal(model.start,1);assert.ok(Math.abs(model.atStability-.9)<1e-8);
+     assert.ok(model.noReview<model.withReview);assert.ok(model.highCount>model.baseCount);assert.ok(model.jumps);
+     for(const horizon of ['7','90','365','30']){
+       await p.locator('#curve-horizon').selectOption(horizon);
+       assert.match(await p.locator('#curve-status').innerText(),new RegExp('Day '+horizon));
+     }
+     await p.locator('#curve-target').selectOption('0.95');
+     assert.equal(await p.evaluate(()=>curvePlayer.simulation.target),.95);
+     await p.locator('#curve-target').selectOption('0.9');
+     assert.equal(await p.evaluate(()=>JSON.stringify({retention:state.retention,cards:state.cards,stored:localStorage.getItem('memocurve_data_v1')})),before,'simulation never changes actual study data');
+     await p.locator('#curve-timeline').fill('400');
+   }
+
    await p.locator('#curve-speed').selectOption('2');
    await p.locator('#curve-play').click();
    await p.waitForTimeout(420);

@@ -1289,7 +1289,7 @@
             state.forecastCardId=card.id;
             let f=null;try{f=FlySchedule.forecast(card,new Date(),state.retention);}catch(_){}
             if(!f)return '';
-            const x=t=>24+t*280,y=p=>10+(1-p)*100;
+            const x=t=>34+t*270,y=p=>13+(1-p)*105;
             const path=f.points.map(([t,p],i)=>(i?'L':'M')+x(t).toFixed(2)+' '+y(p).toFixed(2)).join(' ');
             const dueX=x(f.dueDays/f.horizon).toFixed(2);
             const nowX=x(f.elapsed/f.horizon).toFixed(2);
@@ -1303,26 +1303,43 @@
                         <div><strong class="block text-xl text-slate-900 dark:text-white">${Math.round(f.predicted*100)}%</strong>Estimated recall now</div>
                         <div><strong class="block text-sm text-slate-900 dark:text-white">${esc(new Date(f.due).toLocaleString())}</strong>Scheduled review</div>
                     </div>
-                    <svg viewBox="0 0 320 130" class="w-full" role="img" aria-label="Predicted recall decay after the last review. The two vertical markers show now and the scheduled review.">
-                        <path d="M24 10 H304 M24 60 H304 M24 110 H304" stroke="currentColor" opacity=".14" fill="none"/>
-                        <path d="${path}" stroke="currentColor" stroke-width="2.5" fill="none"/>
-                        <path d="M${dueX} 10 V110" stroke="#E05A5A" stroke-dasharray="4 3" fill="none"/>
-                        <path d="M${nowX} 10 V110" stroke="#64748B" stroke-width="1.5" fill="none"/>
-                        <g font-size="9" fill="currentColor" opacity=".7"><text x="24" y="124">Last review</text><text x="304" y="124" text-anchor="end">${Math.round(f.horizon)} days</text></g>
+                    <svg viewBox="0 0 320 144" class="w-full" role="img" aria-label="Estimated recall probability from the last review to the end of the forecast. The solid vertical marker shows now, the dashed vertical marker shows the scheduled review, and the dotted horizontal line shows the current target.">
+                        ${[0,.25,.5,.75,1].map(r=>`<path d="M34 ${y(r)} H304" stroke="currentColor" opacity=".16" fill="none"/><text x="29" y="${y(r)+3}" text-anchor="end" font-size="9" fill="currentColor">${Math.round(r*100)}%</text>`).join('')}
+                        <path d="M34 ${y(state.retention)} H304" stroke="currentColor" stroke-dasharray="2 4" opacity=".7" fill="none"/>
+                        <path d="${path}" stroke="#0d9488" stroke-width="2.5" fill="none"/>
+                        <path d="M${dueX} 13 V118" stroke="#E05A5A" stroke-dasharray="4 3" fill="none"/>
+                        <path d="M${nowX} 13 V118" stroke="#64748B" stroke-width="1.5" fill="none"/>
+                        <g font-size="9" fill="currentColor" opacity=".7"><text x="34" y="134">Day 0</text><text x="304" y="134" text-anchor="end">Day ${Number(f.horizon.toFixed(1))}</text></g>
                     </svg>
-                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Solid marker: now · Dashed marker: due. FSRS estimate, not guaranteed recall.</p>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Solid vertical: now · Dashed vertical: due · Dotted horizontal: current ${Math.round(state.retention*100)}% target. Due dates reflect the settings at the last graded review. FSRS estimates are not guarantees.</p>
                 </section>`;
         }
 
         function hubCurveHTML() {
+            const target = curvePlayer.target ?? state.retention;
+            const horizon = curvePlayer.horizon;
             return `
                 <div class="space-y-3">
                     <section aria-labelledby="curve-title" class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
                         <div>
                             <h2 id="curve-title" class="text-sm font-semibold text-slate-900 dark:text-slate-100">Forgetting curve</h2>
-                            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">Example review days: 1, 3, 7 and 30. Fly now calculates each card's actual interval using FSRS and your recall rating.</p>
+                            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">Explore how successful spaced reviews slow forgetting. Both lines use the FSRS-6 memory model.</p>
                         </div>
-                        <div class="flex flex-wrap items-center gap-2">
+                        <div class="grid grid-cols-2 gap-2 text-xs">
+                            <label for="curve-target" class="font-medium">Recall target
+                                <select id="curve-target" class="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 mt-1">
+                                    <option value="0.9" ${target===0.9?'selected':''}>90%</option>
+                                    <option value="0.95" ${target===0.95?'selected':''}>95%</option>
+                                </select>
+                            </label>
+                            <label for="curve-horizon" class="font-medium">Time span
+                                <select id="curve-horizon" class="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 mt-1">
+                                    ${[7,30,90,365].map(d=>`<option value="${d}" ${d===horizon?'selected':''}>${d} days</option>`).join('')}
+                                </select>
+                            </label>
+                        </div>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400">Higher targets generally mean more frequent reviews. Simulation only; your actual schedule is unchanged.</p>
+                            <div class="flex flex-wrap items-center gap-2">
                                 <button id="curve-play" type="button" aria-label="Play animation" data-action="toggleCurvePlayback" class="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-slate-900 text-white dark:bg-white dark:text-slate-900">Play</button>
                                 <button type="button" data-action="restartCurve" class="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-600 text-xs font-medium text-slate-700 dark:text-slate-200">Restart</button>
                                 <div class="inline-flex items-center gap-2"><label for="curve-speed" class="text-xs text-slate-600 dark:text-slate-300">Speed</label>
@@ -1331,22 +1348,31 @@
                                 </select></div>
                             </div>
                         <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
-                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:24px;border-top:2px dashed #e05a5a"></span> No review</span>
-                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" class="w-6 h-0.5 bg-slate-900 dark:bg-white inline-block"></span> Spaced reviews</span>
+                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:24px;border-top:2px dashed #dc5757"></span> No review</span>
+                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:24px;border-top:3px solid #0d9488"></span> Spaced reviews</span>
+                            <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" style="width:24px;border-top:2px dotted #64748b"></span> Target</span>
                         </div>
-                        <p class="text-xs font-medium text-slate-600 dark:text-slate-300">Illustrative memory retained</p>
-                        <div class="w-full" style="height:clamp(140px,26dvh,230px)">
-                            <canvas id="curve-canvas" role="img" aria-label="Illustrative memory retention. Without review, retention declines; with reviews at days 1, 3, 7 and 30, retention rises at each review and declines more gradually. The time intervals are not to scale." class="w-full h-full block"></canvas>
+                        <div class="grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-300">
+                            <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-2"><strong id="curve-review-value" class="block text-xl text-slate-900 dark:text-white">—</strong>With reviews</div>
+                            <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-2"><strong id="curve-no-review-value" class="block text-xl text-slate-900 dark:text-white">—</strong>Without reviews</div>
                         </div>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400 text-center">Review days · intervals not to scale</p>
+                        <div class="flex items-center justify-between gap-2">
+                            <p class="text-xs font-medium text-slate-600 dark:text-slate-300">Estimated recall probability</p>
+                            <output id="curve-status" aria-live="off" for="curve-timeline" class="text-xs text-slate-600 dark:text-slate-300"></output>
+                        </div>
+                        <div class="w-full" style="height:clamp(175px,24dvh,220px)">
+                            <canvas id="curve-canvas" role="img" aria-label="FSRS-6 predicted recall probability over elapsed days, comparing successful scheduled reviews with no review. A dotted horizontal line shows the selected recall target. Dots mark completed simulated reviews." class="w-full h-full block"></canvas>
+                        </div>
                         <div class="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
-                            <div class="flex items-center justify-between gap-2">
-                                <label for="curve-timeline" class="text-xs font-medium">Explore timeline</label>
-                                <output id="curve-status" aria-live="off" for="curve-timeline" class="text-xs text-slate-600 dark:text-slate-300"></output>
-                            </div>
-                            <input id="curve-timeline" type="range" min="0" max="1000" step="1" value="1000" aria-label="Explore review timeline" class="w-full min-h-[44px]" style="accent-color:#64748b">
-                                <p class="text-[11px] text-slate-500 dark:text-slate-400">Drag the timeline to explore each review. Dots mark reviews; this model is illustrative, not a personal prediction.</p>
+                            <label for="curve-timeline" class="text-xs font-medium">Explore timeline</label>
+                            <input id="curve-timeline" type="range" min="0" max="1000" step="1" value="1000" aria-label="Explore review timeline" class="w-full min-h-[44px]" style="accent-color:#0d9488">
+                            <p id="curve-review-days" class="text-xs text-slate-600 dark:text-slate-300"></p>
                         </div>
+                        <details class="text-[11px] text-slate-500 dark:text-slate-400">
+                            <summary class="cursor-pointer font-medium min-h-[44px] flex items-center">Model &amp; evidence</summary>
+                            <p class="leading-relaxed">A simulated card has completed its learning steps. Each scheduled review is rated Good and assumed successful. The model resets estimated recall to 100% after a successful review and updates memory stability. The horizontal axis uses real elapsed days. Actual recall varies; this is not a guarantee or a universal ideal schedule.</p>
+                            <p class="mt-2 leading-relaxed"><a class="underline" href="https://github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm/0eb4a73e143e81ab9b1fea6c6f8e431762902956" target="_blank" rel="noopener noreferrer">FSRS model</a> · <a class="underline" href="https://pubmed.ncbi.nlm.nih.gov/19076480/" target="_blank" rel="noopener noreferrer">Spacing (Cepeda et al., 2008)</a> · <a class="underline" href="https://pubmed.ncbi.nlm.nih.gov/16507066/" target="_blank" rel="noopener noreferrer">Retrieval practice (Roediger &amp; Karpicke, 2006)</a></p>
+                        </details>
                     </section>
                     <div id="fly-personal-forecast">${personalForecastHTML()}</div>
                 </div>
@@ -1513,38 +1539,58 @@
         }
 
         /* ---------------- Forgetting Curve Canvas ---------------- */
-        const curvePlayer = { progress: 1, speed: 1, playing: false, last: null, render: null, canvas: null };
-        // Milestones are deliberately spaced for readability, not proportional to elapsed days.
-        const curveMilestones = [
-            { day: 0, x: 0 }, { day: 1, x: 0.16 / 0.92 }, { day: 3, x: 0.36 / 0.92 },
-            { day: 7, x: 0.62 / 0.92 }, { day: 30, x: 1 }
-        ];
-        const curveRates = [4.0, 1.8, 0.9, 0.45];
+
+        const curvePlayer = { progress: 1, speed: 1, target: null, horizon: 30, playing: false, last: null, render: null, canvas: null, simulation: null };
+
+        // A purely illustrative card, never written to the user's deck. Use the same
+        // pinned FSRS-6 engine and learning options as the real scheduler.
+        function buildCurveSimulation(target, horizon) {
+            const dayMs = 86400000;
+            let example={srs:FlySchedule.newSchedule(new Date('2027-01-01T00:00:00Z'))};
+            for(let i=0;i<10 && example.srs.card.state!==2;i++)
+                example.srs=FlySchedule.rate(example,3,new Date(example.srs.card.due),target);
+            if(example.srs.card.state!==2) throw Error('Simulation did not complete learning');
+            const origin=Date.parse(example.srs.card.last_review);
+            const initialStability=example.srs.card.stability;
+            const segments=[{day:0,stability:initialStability}];
+            while(segments.length<1000){
+                const day=(Date.parse(example.srs.card.due)-origin)/dayMs;
+                if(day>horizon || day<=segments[segments.length-1].day)break;
+                example.srs=FlySchedule.rate(example,3,new Date(example.srs.card.due),target);
+                segments.push({day,stability:example.srs.card.stability});
+            }
+            const recall=(elapsed,stability)=>FlySchedule.curveProbability(stability,elapsed,target);
+            const noReview=day=>recall(day,initialStability);
+            const withReview=day=>{
+                const segment=segments.findLast(s=>s.day<=day+1e-9)||segments[0];
+                return recall(day-segment.day,segment.stability);
+            };
+            return {segments,recall,noReview,withReview,horizon,target};
+        }
 
         function curveIsVisible() {
             return state.hubTab === 'curve' && !document.getElementById('hub-overlay')?.classList.contains('hidden')
                 && curvePlayer.canvas === document.getElementById('curve-canvas');
         }
 
-        function curveDay(progress) {
-            for (let i = 1; i < curveMilestones.length; i++) {
-                const left = curveMilestones[i-1], right = curveMilestones[i];
-                if (progress <= right.x) return left.day + (right.day-left.day) * (progress-left.x)/(right.x-left.x);
-            }
-            return 30;
-        }
+        function curveDay(progress) { return curvePlayer.horizon * progress; }
 
         function updateCurveControls() {
             const range = document.getElementById('curve-timeline');
             const status = document.getElementById('curve-status');
             const button = document.getElementById('curve-play');
-            if (!range || !status || !button) return;
-            const day = Math.min(30, Math.floor(curveDay(curvePlayer.progress) + 0.00001));
-            const reviews = curveMilestones.filter(m => m.day > 0 && m.x <= curvePlayer.progress + 0.000001).length;
-            const label = 'Day ' + day + ' · ' + reviews + (reviews === 1 ? ' review' : ' reviews');
+            if (!range || !status || !button || !curvePlayer.simulation) return;
+            const day = curveDay(curvePlayer.progress);
+            const sim = curvePlayer.simulation;
+            const reviews = sim.segments.filter(m => m.day > 0 && m.day <= day + 1e-9).length;
+            const label = 'Day ' + Number(day.toFixed(1)) + ' · ' + reviews + (reviews === 1 ? ' review' : ' reviews');
+            const withPct=Math.round(sim.withReview(day)*100)+'%';
+            const withoutPct=Math.round(sim.noReview(day)*100)+'%';
             range.value = String(Math.round(curvePlayer.progress * 1000));
-            range.setAttribute('aria-valuetext', label);
+            range.setAttribute('aria-valuetext', label + ', ' + withPct + ' with reviews, ' + withoutPct + ' without reviews');
             if (status.textContent !== label) status.textContent = label;
+            document.getElementById('curve-review-value').textContent=withPct;
+            document.getElementById('curve-no-review-value').textContent=withoutPct;
             button.textContent = curvePlayer.playing ? 'Pause' : 'Play';
             button.setAttribute('aria-label', curvePlayer.playing ? 'Pause animation' : 'Play animation');
         }
@@ -1576,7 +1622,7 @@
                 }
                 if (curvePlayer.last === null) curvePlayer.last = ts;
                 const delta = ts - curvePlayer.last;
-                if (delta >= 30) {
+                if (delta >= 15) {
                     curvePlayer.last = ts;
                     curvePlayer.progress = Math.min(1, curvePlayer.progress + Math.min(delta, 150) * curvePlayer.speed / 7000);
                     paintCurveProgress();
@@ -1592,6 +1638,7 @@
             else startCurvePlayback();
         }
 
+
         function drawCurve() {
             const canvas = document.getElementById('curve-canvas');
             if (!canvas || state.hubTab !== 'curve') return;
@@ -1600,74 +1647,70 @@
             const wasPlaying = curvePlayer.playing;
             stopCurvePlayback();
             curvePlayer.canvas = canvas;
+            const target = curvePlayer.target ?? state.retention;
+            const horizon = curvePlayer.horizon;
+            const sim = buildCurveSimulation(target,horizon);
+            curvePlayer.simulation = sim;
+            const days=sim.segments.slice(1).map(s=>Number(s.day.toFixed(1)));
+            document.getElementById('curve-review-days').textContent=days.length?'Simulated review days: '+days.join(', '):'No review due within this time span.';
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
             canvas.width = Math.max(1, Math.round(rect.width * dpr));
             canvas.height = Math.max(1, Math.round(rect.height * dpr));
             const ctx = canvas.getContext('2d');
             if (!ctx) return;
             ctx.scale(dpr, dpr);
-            const W = rect.width, H = rect.height;
-            const padL = 36, padR = 20, padT = 12, padB = 26;
-            const plotW = W-padL-padR, plotH = H-padT-padB;
-            const px = t => padL + t*plotW;
-            const py = retention => padT+plotH*(1-retention);
-            const dark = document.documentElement.classList.contains('dark');
-            const ink = dark ? '#F8FAFC' : '#0F172A';
-            const muted = dark ? '#CBD5E1' : '#475569';
-            const grid = dark ? '#475569' : '#E2E8F0';
-            const red = dark ? '#FCA5A5' : '#DC2626';
-            const noReview = t => 0.95 * Math.exp(-4.4 * t * 0.92) + 0.05;
-            const reviewed = (x, start, index) => Math.exp(-curveRates[index] * (x-start) * 0.92);
-
+            const W=rect.width,H=rect.height,padL=37,padR=18,padT=13,padB=35;
+            const plotW=W-padL-padR,plotH=H-padT-padB;
+            const px=day=>padL+day/horizon*plotW;
+            const py=recall=>padT+plotH*(1-recall);
+            const dark=document.documentElement.classList.contains('dark');
+            const ink=dark?'#5eead4':'#0f766e',red=dark?'#fca5a5':'#dc2626';
+            const muted=dark?'#cbd5e1':'#475569',grid=dark?'#475569':'#e2e8f0';
+            function line(points,color,width,dashes=[]){
+                ctx.save();ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineJoin='round';ctx.lineCap='round';ctx.setLineDash(dashes);
+                ctx.beginPath();points.forEach(([d,r],i)=>i?ctx.lineTo(px(d),py(r)):ctx.moveTo(px(d),py(r)));ctx.stroke();ctx.restore();
+            }
+            function samples(start,end,fn) {
+                const n=Math.max(1,Math.ceil((end-start)/horizon*plotW*1.4));
+                return Array.from({length:n+1},(_,i)=>{const d=start+(end-start)*i/n;return [d,fn(d)];});
+            }
+            function dot(d,r,color,size=3.5){
+                ctx.fillStyle=color;ctx.beginPath();ctx.arc(px(d),py(r),size,0,Math.PI*2);ctx.fill();
+            }
             curvePlayer.render = progress => {
+                const day=progress*horizon;
                 ctx.clearRect(0,0,W,H);
-                ctx.lineWidth = 1;
-                ctx.font = '11px Inter, sans-serif';
-                ctx.textAlign = 'right';
-                for (const value of [0,0.25,0.5,0.75,1]) {
-                    ctx.strokeStyle = grid;
-                    ctx.beginPath(); ctx.moveTo(px(0),py(value)); ctx.lineTo(px(1),py(value)); ctx.stroke();
-                    ctx.fillStyle = muted;
-                    ctx.fillText(Math.round(value*100)+'%',padL-6,py(value)+3);
+                ctx.font='11px Inter, sans-serif';ctx.textAlign='right';ctx.fillStyle=muted;
+                for(const r of [0,.25,.5,.75,1]){
+                    line([[0,r],[horizon,r]],grid,1);
+                    ctx.fillText(Math.round(r*100)+'%',padL-5,py(r)+3);
                 }
-                curveMilestones.forEach((marker,i) => {
-                    if(i>0) {
-                        ctx.save();ctx.strokeStyle=grid;ctx.setLineDash([2,4]);ctx.beginPath();
-                        ctx.moveTo(px(marker.x),py(0));ctx.lineTo(px(marker.x),py(1));ctx.stroke();ctx.restore();
-                    }
-                    ctx.textAlign = 'center';
-                    ctx.fillStyle = muted;ctx.font='600 10px Inter, sans-serif';
-                    ctx.fillText('Day '+marker.day,px(marker.x),H-8);
-                });
-                // Dashed and solid lines distinguish the two models independent of color.
-                ctx.save();ctx.strokeStyle=red;ctx.lineWidth=2;ctx.setLineDash([5,4]);ctx.beginPath();
-                const steps=Math.max(1,Math.ceil(progress*140));
-                for(let i=0;i<=steps;i++) {const t=progress*i/steps; const y=py(noReview(t)); if(i===0)ctx.moveTo(px(t),y);else ctx.lineTo(px(t),y);}
-                ctx.stroke();ctx.restore();
-                ctx.save();ctx.strokeStyle=ink;ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(px(0),py(1));
-                for(let j=0;j<curveMilestones.length-1;j++){
-                    const left=curveMilestones[j],right=curveMilestones[j+1];
-                    if(progress<left.x)break;
-                    const end=Math.min(progress,right.x);const n=Math.max(1,Math.ceil((end-left.x)*100));
-                    for(let i=1;i<=n;i++){const t=left.x+(end-left.x)*i/n;ctx.lineTo(px(t),py(reviewed(t,left.x,j)));}
-                    if(progress>=right.x)ctx.lineTo(px(right.x),py(1));
+                const ticks=horizon===7?[0,2,4,7]:horizon===30?[0,10,20,30]:horizon===90?[0,30,60,90]:[0,90,180,270,365];
+                ctx.textAlign='center';
+                ticks.forEach(d=>{line([[d,0],[d,1]],grid,.6);ctx.fillStyle=muted;ctx.fillText(String(d),px(d),H-19);});
+                ctx.fillText('Elapsed days',px(horizon/2),H-4);
+                line([[0,target],[horizon,target]],muted,1,[2,4]);
+                line(samples(0,day,sim.noReview),red,2,[5,4]);
+                const path=[];
+                for(let i=0;i<sim.segments.length;i++){
+                    const s=sim.segments[i],next=sim.segments[i+1];
+                    if(s.day>day)break;
+                    const end=Math.min(day,next?.day??horizon);
+                    const points=samples(s.day,end,d=>sim.recall(d-s.day,s.stability));
+                    path.push(...points);
+                    if(next&&next.day<=day)path.push([next.day,1]);
                 }
-                ctx.stroke();
-                ctx.fillStyle=ink;
-                for(const marker of curveMilestones.slice(1)){
-                    if(progress>=marker.x){ctx.beginPath();ctx.arc(px(marker.x),py(1),3.3,0,Math.PI*2);ctx.fill();}
-                }
-                ctx.restore();
-                if(progress>0 && progress<1){
-                    ctx.save();ctx.strokeStyle=muted;ctx.setLineDash([3,3]);ctx.beginPath();
-                    ctx.moveTo(px(progress),py(0));ctx.lineTo(px(progress),py(1));ctx.stroke();ctx.restore();
-                }
+                line(path,ink,2.6);
+                sim.segments.slice(1).filter(s=>s.day<=day).forEach(s=>dot(s.day,1,ink));
+                if(progress<1){line([[day,0],[day,1]],muted,.9,[3,3]);}
+                dot(day,sim.noReview(day),red);dot(day,sim.withReview(day),ink);
             };
-            const speed = document.getElementById('curve-speed');
-            if (speed) speed.value = String(curvePlayer.speed);
+            const speed=document.getElementById('curve-speed');
+            if(speed)speed.value=String(curvePlayer.speed);
             paintCurveProgress();
-            if (wasPlaying && curvePlayer.progress < 1) startCurvePlayback();
+            if(wasPlaying&&curvePlayer.progress<1)startCurvePlayback();
         }
+
 
         const OWNER_KEY = 'memocurve_owner_v1';
         const STASH_PREFIX = 'memocurve_stash_v1:';
@@ -2163,6 +2206,13 @@
             });
             document.addEventListener('change', event => {
                 if (event.target.id === 'curve-speed' && [0.5, 1, 2].includes(Number(event.target.value))) curvePlayer.speed = Number(event.target.value);
+                if (event.target.id === 'curve-target' || event.target.id === 'curve-horizon') {
+                    stopCurvePlayback();
+                    if (event.target.id === 'curve-target') curvePlayer.target = Number(event.target.value)===0.95?0.95:0.9;
+                    else if ([7,30,90,365].includes(Number(event.target.value))) curvePlayer.horizon=Number(event.target.value);
+                    curvePlayer.progress=1;
+                    drawCurve();
+                }
             });
             document.addEventListener('visibilitychange', () => { if (document.hidden && curvePlayer.playing) stopCurvePlayback(); });
             document.addEventListener('input', event => { if (event.target.id !== 'fly-library-search') return; const q = event.target.value.trim().toLowerCase(); let count = 0; document.querySelectorAll('[data-stack-name]').forEach(el => {const show=el.dataset.stackName.toLowerCase().includes(q); el.classList.toggle('hidden',!show); if(show) count++;}); document.getElementById('fly-no-results')?.classList.toggle('hidden',count>0); });
